@@ -13,9 +13,89 @@ split two-page spreads, order the pages, impose them onto sheets, export.
 | `crates/cli` | `tomecraft` command-line tool on top of the core. Handy for checking the maths. |
 | `src-tauri` | Tauri 2 desktop app: exposes the core to the UI as commands. |
 | `src` | Svelte 5 + Vite frontend (the lavender/plum "sticker" look). |
-| `flake.nix` | Dev shell with Rust, Node, pnpm, `cargo-tauri`, WebKitGTK, and pdfium. |
+| `flake.nix` | Dev shell with Rust, Node, pnpm, `cargo-tauri`, WebKitGTK, and pdfium; packages for the app and the CLI. |
+| `scripts` | Fetch a pinned libpdfium and build the AppImage in a container. |
 
 Pages are never rasterized: a spread is split by cropping each half, so text and vector art stay sharp.
+
+## Install
+
+### Nix and NixOS
+
+Run it straight from the flake:
+
+```bash
+nix run github:<owner>/tomecraft
+```
+
+From a checkout, build the desktop app (`result/bin/tomecraft-app`) or the command-line tool:
+
+```bash
+nix build
+```
+
+```bash
+nix build .#tomecraft-cli
+```
+
+```bash
+nix run .#cli -- --help
+```
+
+The Nix package uses nixpkgs' pdfium, so nothing is downloaded at runtime.
+It sets `PDFIUM_DYNAMIC_LIB_PATH` and `WEBKIT_DISABLE_DMABUF_RENDERER=1` only if they aren't already set, so you can override either.
+
+On NixOS, add the flake as an input and install the package:
+
+```nix
+# flake.nix
+{
+  inputs.tomecraft.url = "github:<owner>/tomecraft";
+  # Optional: build against your own nixpkgs instead of the one in tomecraft's lock file.
+  # inputs.tomecraft.inputs.nixpkgs.follows = "nixpkgs";
+
+  outputs = { nixpkgs, tomecraft, ... }: {
+    nixosConfigurations.my-machine = nixpkgs.lib.nixosSystem {
+      modules = [
+        ({ pkgs, ... }: {
+          environment.systemPackages = [
+            tomecraft.packages.${pkgs.stdenv.hostPlatform.system}.default
+            tomecraft.packages.${pkgs.stdenv.hostPlatform.system}.tomecraft-cli # optional
+          ];
+        })
+      ];
+    };
+  };
+}
+```
+
+With Home Manager, add the same packages to `home.packages`.
+The package installs a `Tomecraft` desktop entry and icons.
+
+### AppImage (other distros)
+
+The AppImage carries its own libpdfium and WebKitGTK. Like most AppImages it uses the host's graphics
+libraries (GL/EGL/GLES, Wayland, X11), which every desktop install has.
+Build it in an Ubuntu 22.04 container (needs Docker or Podman):
+
+```bash
+scripts/build-appimage.sh
+```
+
+The AppImage lands in `target/appimage/`.
+Building on an older distro keeps it running on newer ones; building on NixOS isn't supported,
+because linuxdeploy can't find GTK's files in the Nix store and the result would depend on `/nix/store`.
+
+### Where libpdfium comes from
+
+| Build | libpdfium | Found through |
+|---|---|---|
+| `nix develop`, `nix build` | nixpkgs' `pdfium` | `PDFIUM_DYNAMIC_LIB_PATH` |
+| AppImage, .deb | [bblanchon/pdfium-binaries](https://github.com/bblanchon/pdfium-binaries), pinned and checksummed in `scripts/fetch-pdfium.sh` | `usr/lib/tomecraft/` next to `usr/bin/` |
+
+`crates/render` looks in `$PDFIUM_DYNAMIC_LIB_PATH`, then next to the executable, then in `../lib/tomecraft/` relative to it, then in the system library path.
+To bump pdfium, change the release and checksums in `scripts/fetch-pdfium.sh`.
+Keep it at or above the API level set in `crates/render/Cargo.toml`.
 
 ## Develop
 
@@ -67,7 +147,12 @@ Type-check the frontend:
 pnpm check
 ```
 
-Build an AppImage and .deb:
+Build an AppImage and .deb outside the container (on a non-Nix distro with Tauri's prerequisites installed).
+First fetch libpdfium into `src-tauri/pdfium/`, where the bundler picks it up:
+
+```bash
+scripts/fetch-pdfium.sh
+```
 
 ```bash
 cargo tauri build
@@ -75,7 +160,8 @@ cargo tauri build
 
 ### Notes
 
-- Flakes only see files tracked by git, so `git add` new files before `nix develop` picks them up.
+- Flakes only see files tracked by git, so `git add` new files before `nix develop` or `nix build` picks them up.
+- After changing `pnpm-lock.yaml`, update the `pnpmDeps` hash in `flake.nix`: set it to `lib.fakeHash`, run `nix build`, and copy the hash from the error.
 - The shell sets `WEBKIT_DISABLE_DMABUF_RENDERER=1` to avoid blank windows on some GPU/Wayland setups.
   Remove it from `flake.nix` if rendering is fine without it.
 - Regenerate app icons after editing `assets/icon.svg`:
@@ -94,4 +180,4 @@ cargo tauri build
 - [x] Write the imposed PDF (lopdf), with crop-based splitting, creep, fold and collation marks
 - [x] Export screen and `tomecraft export` command
 - [x] One PDF per signature
-- [ ] Package for NixOS (flake package) and AppImage with pdfium bundled
+- [x] Package for NixOS (flake package) and AppImage with pdfium bundled
