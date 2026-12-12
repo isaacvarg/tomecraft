@@ -25,7 +25,7 @@ Pages are never rasterized: a spread is split by cropping each half, so text and
 Run it straight from the flake:
 
 ```bash
-nix run github:<owner>/tomecraft
+nix run github:isaacvarg/tomecraft
 ```
 
 From a checkout, build the desktop app (`result/bin/tomecraft-app`) or the command-line tool:
@@ -50,7 +50,7 @@ On NixOS, add the flake as an input and install the package:
 ```nix
 # flake.nix
 {
-  inputs.tomecraft.url = "github:<owner>/tomecraft";
+  inputs.tomecraft.url = "github:isaacvarg/tomecraft";
   # Optional: build against your own nixpkgs instead of the one in tomecraft's lock file.
   # inputs.tomecraft.inputs.nixpkgs.follows = "nixpkgs";
 
