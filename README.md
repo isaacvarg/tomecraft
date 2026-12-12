@@ -18,6 +18,31 @@ split two-page spreads, order the pages, impose them onto sheets, export.
 
 Pages are never rasterized: a spread is split by cropping each half, so text and vector art stay sharp.
 
+## Printing on a printer without automatic duplex
+
+If your printer can't print both sides by itself, choose **one side at a time** on the Signatures screen
+(or pass `--manual-duplex` to `tomecraft export`).
+Each signature then gets two PDFs that sort in printing order, for example `book-sig01-1-fronts.pdf` and `book-sig01-2-backs.pdf`:
+
+1. Print the fronts file.
+2. Take the stack out without changing its order, turn it over, and put it back in the tray.
+3. Print the backs file, then fold the sheets in half together.
+
+The Export screen spells this out for every signature.
+How the backs must be prepared depends on the printer and on how you turn the stack, so there are two settings:
+
+- **Reverse the order of the backs**: the backs file starts with the last sheet. Off by default.
+  Printers that put pages out face up (most inkjets) hand you a stack that's back in order once turned over;
+  printers that stack face down (most lasers) usually need this on.
+- **Turn the backs upside down** (180°): on by default, for putting the stack back with the edge that came out
+  first going in first again. Turn it off if you'd rather turn the stack end over end, so that edge goes in last.
+
+The defaults suit printers that take paper at the back and put pages out face up, like the Canon PIXMA G620.
+To check yours, print the **test sheet** from the Signatures screen (or `tomecraft test-sheet test.pdf`):
+two sheets, printed as fronts then backs. Each sheet should say the same letter on both sides, and side 2 should be the
+right way up when you turn the sheet like a page in a book. In the app, answering those two questions sets the options for you,
+and they're remembered.
+
 ## Install
 
 ### Nix and NixOS
@@ -141,6 +166,19 @@ Make a print-ready booklet from the terminal (see `--help` for paper, flip, cree
 cargo run -p tomecraft-cli -- export book.pdf -o book-booklet.pdf --sheets 4
 ```
 
+For a printer without automatic duplex, write fronts and backs files per signature
+(`--reverse-backs`/`--no-reverse-backs` and `--rotate-backs`/`--no-rotate-backs` adjust the backs):
+
+```bash
+cargo run -p tomecraft-cli -- export book.pdf -o book-booklet.pdf --manual-duplex
+```
+
+Write the two-sheet test print that checks those settings:
+
+```bash
+cargo run -p tomecraft-cli -- test-sheet test.pdf --paper a4
+```
+
 Type-check the frontend:
 
 ```bash
@@ -170,7 +208,7 @@ cargo tauri build
 
 ## Status
 
-- [x] Signature imposition (sheets per signature, blank padding, back cover kept last, duplex flip)
+- [x] Signature imposition (sheets per signature, blank padding, back cover kept last, duplex flip or one side at a time)
 - [x] Spread detection and page mapping (pure logic)
 - [x] Signatures screen wired to the core
 - [x] Read PDFs and render thumbnails (pdfium-render)
@@ -180,4 +218,5 @@ cargo tauri build
 - [x] Write the imposed PDF (lopdf), with crop-based splitting, creep, fold and collation marks
 - [x] Export screen and `tomecraft export` command
 - [x] One PDF per signature
+- [x] Printing one side at a time (no automatic duplex): fronts and backs files, back-side options, test sheet
 - [x] Package for NixOS (flake package) and AppImage with pdfium bundled
