@@ -41,6 +41,7 @@
     void settings.creepMm;
     void settings.foldMarks;
     void settings.collationMarks;
+    void settings.perSignature;
     result = null;
   });
 
@@ -51,7 +52,11 @@
   async function save() {
     const book = session.book;
     if (!book) return;
-    const output = await chooseSavePath(defaultOutput(book.path));
+    // Per signature, the chosen name is the stem: book-booklet.pdf → book-booklet-sig01.pdf, …
+    const output = await chooseSavePath(
+      defaultOutput(book.path),
+      settings.perSignature ? "Name the signature PDFs (each gets -sig01, -sig02, … added)" : undefined,
+    );
     if (!output) return;
     if (output === book.path) {
       error = "Choose a different file name so the original book isn't overwritten.";
@@ -70,6 +75,7 @@
         creepMm: settings.creepMm,
         foldMarks: settings.foldMarks,
         collationMarks: settings.collationMarks,
+        perSignature: settings.perSignature,
       });
     } catch (e) {
       error = String(e);
@@ -101,6 +107,9 @@
       <li>Print double-sided, flipping on the <b>{settings.flip === "shortEdge" ? "short" : "long"} edge</b>.</li>
       <li>Print at 100% / actual size, with no "fit to page".</li>
       <li>Keep each signature's {settings.sheets} sheets together, fold them in half, then nest them in order.</li>
+      {#if settings.perSignature}
+        <li>Each signature is its own file: print them in order, -sig01 first.</li>
+      {/if}
       {#if settings.collationMarks}
         <li>Stack the folded signatures: the black marks on the spines should form a diagonal.</li>
       {/if}
@@ -108,7 +117,7 @@
 
     <div class="row">
       <button class="pill primary big" onclick={save} disabled={saving}>
-        {saving ? "making booklet…" : "save booklet pdf"}
+        {saving ? "making booklet…" : settings.perSignature ? "save signature pdfs" : "save booklet pdf"}
       </button>
     </div>
 
@@ -118,9 +127,16 @@
     {#if result}
       <div class="done">
         <span class="hand done-title">booklet saved ✦</span>
-        <span>
-          <b>{fileName(result.path)}</b>: {result.outputPages} pdf pages ({result.sheets} sheets, printed both sides).
-        </span>
+        {#if result.files.length > 1}
+          <span>
+            <b>{result.files.length} files</b>, {fileName(result.files[0])} to {fileName(result.files[result.files.length - 1])}:
+            one per signature, {result.outputPages} pdf pages in all ({result.sheets} sheets, printed both sides).
+          </span>
+        {:else}
+          <span>
+            <b>{fileName(result.path)}</b>: {result.outputPages} pdf pages ({result.sheets} sheets, printed both sides).
+          </span>
+        {/if}
         <div><button class="pill" onclick={() => result && showInFolder(result.path)}>show in folder</button></div>
       </div>
     {/if}
@@ -168,6 +184,10 @@
   <label class="check">
     <input type="checkbox" bind:checked={settings.collationMarks} />
     collation marks on the spine
+  </label>
+  <label class="check">
+    <input type="checkbox" bind:checked={settings.perSignature} />
+    one pdf per signature
   </label>
 
   <div class="note">

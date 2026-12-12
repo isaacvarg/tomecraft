@@ -9,7 +9,11 @@
 //! images and other resources are reused as they are. The old page tree is then
 //! replaced and anything no longer used is pruned.
 
-use std::{collections::HashMap, fmt, path::Path};
+use std::{
+    collections::HashMap,
+    fmt,
+    path::{Path, PathBuf},
+};
 
 use lopdf::{Dictionary, Document, Object, ObjectId, Stream, dictionary};
 use tomecraft_core::{
@@ -93,6 +97,9 @@ pub struct ExportOptions {
     /// A small block on each signature's spine, stepped down one place per
     /// signature, so a stack of signatures shows a diagonal when in order.
     pub collation_marks: bool,
+    /// Write each signature to its own PDF instead of one file for the whole
+    /// book. The files are named after the output path (see [`signature_path`]).
+    pub per_signature: bool,
 }
 
 impl Default for ExportOptions {
@@ -104,6 +111,7 @@ impl Default for ExportOptions {
             creep_mm: 0.0,
             fold_marks: true,
             collation_marks: true,
+            per_signature: false,
         }
     }
 }
@@ -117,6 +125,26 @@ pub struct ExportSummary {
     pub blanks: usize,
     /// Pages in the written PDF (two per sheet: front and back).
     pub output_pages: usize,
+    /// The files written, in print order: the output path itself, or one file
+    /// per signature.
+    pub files: Vec<PathBuf>,
+}
+
+/// Where signature `index` (0-based) of `count` goes when each signature gets
+/// its own PDF: next to `out`, named after its stem, e.g. `book-sig01.pdf`.
+/// Numbers are zero-padded (at least two digits) so the files sort in order.
+pub fn signature_path(out: &Path, index: usize, count: usize) -> PathBuf {
+    let width = count.to_string().len().max(2);
+    let stem = out.file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_else(|| "booklet".into());
+    out.with_file_name(format!("{stem}-sig{:0width$}.pdf", index + 1))
+}
+
+/// Whether two paths name the same file (when both exist; otherwise compares them as given).
+fn same_file(a: &Path, b: &Path) -> bool {
+    match (a.canonicalize(), b.canonicalize()) {
+        (Ok(a), Ok(b)) => a == b,
+        _ => a == b,
+    }
 }
 
 /// A source page and how it's displayed (crop box and /Rotate applied).
@@ -157,7 +185,8 @@ pub fn page_sizes(source: &Path) -> Result<Vec<PdfPageSize>> {
         .collect())
 }
 
-/// Write the imposed PDF for `source` to `out`.
+/// Write the imposed PDF for `source` to `out`, or with
+/// [`ExportOptions::per_signature`] one PDF per signature next to it.
 ///
 /// `layout` lists every source page once, in book order, each kept whole or
 /// cut at a chosen point (see [`layout::PageChoice`]). `None` keeps the PDF's
@@ -192,8 +221,20 @@ pub fn export(source: &Path, layout: Option<&[PageChoice]>, opts: &ExportOptions
     let pages_id = doc.new_object_id();
     let mut forms: HashMap<usize, ObjectId> = HashMap::new();
     let mut kids = Vec::new();
+    // Where each signature's pages start in `kids`.
+    let mut sig_starts = Vec::with_capacity(plan.signatures.len());
+
+    let files: Vec<PathBuf> = if opts.per_signature {
+        (0..plan.signatures.len()).map(|g| signature_path(out, g, plan.signatures.len())).collect()
+    } else {
+        vec![out.to_path_buf()]
+    };
+    if let Some(f) = files.iter().find(|f| same_file(f, source)) {
+        return Err(ExportError(format!("{} is the book itself: choose another name", f.display())));
+    }
 
     for (g, sig) in plan.signatures.iter().enumerate() {
+        sig_starts.push(kids.len());
         for (k, sheet) in sig.sheets.iter().enumerate() {
             let shift = creep * k as f32;
             let collation = (opts.collation_marks && k == 0).then_some(g);
@@ -245,14 +286,7 @@ pub fn export(source: &Path, layout: Option<&[PageChoice]>, opts: &ExportOptions
     }
 
     let output_pages = kids.len();
-    doc.objects.insert(
-        pages_id,
-        Object::Dictionary(dictionary! {
-            "Type" => "Pages",
-            "Kids" => kids,
-            "Count" => output_pages as i64,
-        }),
-    );
+    set_kids(&mut doc, pages_id, kids.clone());
 
     // Point the document at the new pages. Drop catalog entries that refer to
     // the old pages (bookmarks, links, forms, tags) so pruning can remove them.
@@ -263,7 +297,20 @@ pub fn export(source: &Path, layout: Option<&[PageChoice]>, opts: &ExportOptions
     }
     doc.prune_objects();
     doc.compress();
-    doc.save(out).map_err(|e| ExportError(format!("couldn't write {}: {e}", out.display())))?;
+
+    if opts.per_signature {
+        // Each file is the combined document cut down to one signature's
+        // pages, so its pages are exactly those of the combined export.
+        sig_starts.push(kids.len());
+        for (path, range) in files.iter().zip(sig_starts.windows(2)) {
+            let mut part = doc.clone();
+            set_kids(&mut part, pages_id, kids[range[0]..range[1]].to_vec());
+            part.prune_objects();
+            save(&mut part, path)?;
+        }
+    } else {
+        save(&mut doc, out)?;
+    }
 
     Ok(ExportSummary {
         book_pages: book.len(),
@@ -271,7 +318,20 @@ pub fn export(source: &Path, layout: Option<&[PageChoice]>, opts: &ExportOptions
         sheets: plan.sheet_count(),
         blanks: plan.blanks,
         output_pages,
+        files,
     })
+}
+
+fn set_kids(doc: &mut Document, pages_id: ObjectId, kids: Vec<Object>) {
+    let count = kids.len() as i64;
+    doc.objects.insert(
+        pages_id,
+        Object::Dictionary(dictionary! { "Type" => "Pages", "Kids" => kids, "Count" => count }),
+    );
+}
+
+fn save(doc: &mut Document, path: &Path) -> Result<()> {
+    doc.save(path).map(drop).map_err(|e| ExportError(format!("couldn't write {}: {e}", path.display())))
 }
 
 #[allow(clippy::too_many_arguments)]

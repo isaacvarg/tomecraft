@@ -74,9 +74,14 @@ export type ExportRequest = {
   creepMm: number;
   foldMarks: boolean;
   collationMarks: boolean;
+  /** Write one PDF per signature, named after `output` (book-sig01.pdf, …). */
+  perSignature: boolean;
 };
 export type ExportResult = {
+  /** The first (or only) file written. */
   path: string;
+  /** Every file written, in print order. */
+  files: string[];
   bookPages: number;
   signatures: number;
   sheets: number;
@@ -89,8 +94,8 @@ export function exportBook(request: ExportRequest): Promise<ExportResult> {
 }
 
 /** Ask where to save a PDF. Resolves to null if cancelled. */
-export async function chooseSavePath(defaultPath: string): Promise<string | null> {
-  const path = await save({ defaultPath, filters: [{ name: "PDF", extensions: ["pdf"] }] });
+export async function chooseSavePath(defaultPath: string, title?: string): Promise<string | null> {
+  const path = await save({ defaultPath, title, filters: [{ name: "PDF", extensions: ["pdf"] }] });
   if (!path) return null;
   return path.toLowerCase().endsWith(".pdf") ? path : `${path}.pdf`;
 }

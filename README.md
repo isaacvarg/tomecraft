@@ -93,5 +93,5 @@ cargo tauri build
 - [x] Pages screen: reorder, adjust split point
 - [x] Write the imposed PDF (lopdf), with crop-based splitting, creep, fold and collation marks
 - [x] Export screen and `tomecraft export` command
-- [ ] One PDF per signature
+- [x] One PDF per signature
 - [ ] Package for NixOS (flake package) and AppImage with pdfium bundled

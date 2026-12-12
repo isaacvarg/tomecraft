@@ -36,9 +36,13 @@ enum Command {
     Export {
         /// The book PDF.
         input: PathBuf,
-        /// Where to write the imposed PDF.
+        /// Where to write the imposed PDF. With --per-signature, the files are
+        /// named after it: -o book.pdf writes book-sig01.pdf, book-sig02.pdf, …
         #[arg(short, long)]
         output: PathBuf,
+        /// Write each signature to its own PDF instead of one file.
+        #[arg(long)]
+        per_signature: bool,
         /// Sheets folded together per signature (4 pages per sheet).
         #[arg(long, default_value_t = 4)]
         sheets: usize,
@@ -177,6 +181,7 @@ fn main() -> ExitCode {
         Command::Export {
             input,
             output,
+            per_signature,
             sheets,
             flip,
             paper,
@@ -220,17 +225,20 @@ fn main() -> ExitCode {
                 creep_mm: creep,
                 fold_marks: !no_fold_marks,
                 collation_marks: !no_collation_marks,
+                per_signature,
             };
             match tomecraft_export::export(&input, Some(&pages), &opts, &output) {
-                Ok(s) => println!(
-                    "wrote {}: {} book pages, {} signatures, {} sheets ({} pdf pages), {} blank",
-                    output.display(),
-                    s.book_pages,
-                    s.signatures,
-                    s.sheets,
-                    s.output_pages,
-                    s.blanks
-                ),
+                Ok(s) => {
+                    let wrote = match &s.files[..] {
+                        [one] => one.display().to_string(),
+                        [first, .., last] => format!("{} files, {} … {}", s.files.len(), first.display(), last.display()),
+                        [] => output.display().to_string(),
+                    };
+                    println!(
+                        "wrote {wrote}: {} book pages, {} signatures, {} sheets ({} pdf pages), {} blank",
+                        s.book_pages, s.signatures, s.sheets, s.output_pages, s.blanks
+                    );
+                }
                 Err(e) => {
                     eprintln!("tomecraft: {e}");
                     return ExitCode::FAILURE;

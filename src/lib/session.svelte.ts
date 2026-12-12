@@ -31,6 +31,8 @@ class Settings {
   creepMm = $state(0);
   foldMarks = $state(true);
   collationMarks = $state(true);
+  /** Write each signature to its own PDF. */
+  perSignature = $state(false);
 
   imposition = $derived<ImpositionOptions>({
     sheetsPerSignature: this.sheets,

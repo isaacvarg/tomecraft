@@ -5,7 +5,7 @@ use tomecraft_core::{
     imposition::{DuplexFlip, ImpositionOptions},
     layout::PageChoice,
 };
-use tomecraft_export::{ExportOptions, Paper, export, page_sizes};
+use tomecraft_export::{ExportOptions, Paper, export, page_sizes, signature_path};
 
 // Portrait cover, two 2-page spreads, portrait back cover.
 const FIXTURE: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../render/tests/fixtures/spreads.pdf");
@@ -168,4 +168,94 @@ fn unused_source_pages_are_pruned() {
         .filter(|o| o.as_dict().ok().and_then(|d| d.get(b"Type").ok()).and_then(|t| t.as_name().ok()) == Some(b"Page"))
         .count();
     assert_eq!(page_objects, 4, "only the new sheet pages should remain");
+}
+
+/// A folder of its own, emptied first, for tests that write several files.
+fn out_dir(name: &str) -> PathBuf {
+    let dir = Path::new(env!("CARGO_TARGET_TMPDIR")).join("export-tests").join(name);
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    dir
+}
+
+fn page_contents(path: &Path) -> Vec<String> {
+    let doc = Document::load(path).unwrap();
+    (1..=doc.get_pages().len() as u32).map(|n| content_of(&doc, n)).collect()
+}
+
+#[test]
+fn single_file_is_the_default() {
+    let path = out("single.pdf");
+    let s = export(Path::new(FIXTURE), None, &opts(1), &path).unwrap();
+    assert_eq!(s.files, vec![path]);
+}
+
+#[test]
+fn per_signature_writes_one_file_per_signature() {
+    // Spreads split: 6 book pages in 1-sheet signatures, so 2 signatures of
+    // one sheet (2 pdf pages) each.
+    let dir = out_dir("per-signature");
+    let path = dir.join("tome-booklet.pdf");
+    let o = ExportOptions { per_signature: true, ..opts(1) };
+    let s = export(Path::new(FIXTURE), None, &o, &path).unwrap();
+
+    assert_eq!(s.signatures, 2);
+    assert_eq!(s.files.len(), 2);
+    assert_eq!(s.files, vec![dir.join("tome-booklet-sig01.pdf"), dir.join("tome-booklet-sig02.pdf")]);
+    assert!(!path.exists(), "no combined file is written");
+    let mut on_disk: Vec<_> = std::fs::read_dir(&dir).unwrap().map(|e| e.unwrap().path()).collect();
+    on_disk.sort();
+    assert_eq!(on_disk, s.files, "only the signature files, sorting in order");
+
+    for f in &s.files {
+        let doc = Document::load(f).unwrap();
+        assert_eq!(doc.get_pages().len(), 2, "{}: one sheet, front and back", f.display());
+    }
+}
+
+#[test]
+fn per_signature_pages_match_the_combined_export() {
+    // Every spread split: 8 book pages. One sheet per signature gives two
+    // signatures (different collation marks); two sheets gives one signature
+    // whose inner sheet is shifted by creep.
+    let layout: Vec<_> = (0..4).map(|i| page(i, Some(0.5))).collect();
+    for (sheets, files) in [(1, 2), (2, 1)] {
+        let o = ExportOptions { creep_mm: 0.2, ..opts(sheets) };
+        let combined = out(&format!("combined-{sheets}.pdf"));
+        export(Path::new(FIXTURE), Some(&layout), &o, &combined).unwrap();
+        let combined = page_contents(&combined);
+
+        let dir = out_dir(&format!("matches-combined-{sheets}"));
+        let o = ExportOptions { per_signature: true, ..o };
+        let s = export(Path::new(FIXTURE), Some(&layout), &o, &dir.join("b.pdf")).unwrap();
+        assert_eq!(s.files.len(), files, "{sheets} sheets per signature");
+        let split: Vec<String> = s.files.iter().flat_map(|f| page_contents(f)).collect();
+        assert_eq!(split, combined, "{sheets} sheets per signature");
+        assert_eq!(s.output_pages, combined.len());
+    }
+}
+
+#[test]
+fn signature_names_sort_in_order() {
+    let out = Path::new("/books/tome.pdf");
+    assert_eq!(signature_path(out, 0, 3), Path::new("/books/tome-sig01.pdf"));
+    let names: Vec<String> =
+        (0..120).map(|i| signature_path(out, i, 120).file_name().unwrap().to_string_lossy().into_owned()).collect();
+    assert_eq!(names[0], "tome-sig001.pdf");
+    assert_eq!(names[119], "tome-sig120.pdf");
+    let mut sorted = names.clone();
+    sorted.sort();
+    assert_eq!(sorted, names);
+}
+
+#[test]
+fn never_overwrites_the_book() {
+    let dir = out_dir("no-overwrite");
+    let book = dir.join("book-sig01.pdf");
+    std::fs::copy(FIXTURE, &book).unwrap();
+    let o = ExportOptions { per_signature: true, ..opts(1) };
+    let err = export(&book, None, &o, &dir.join("book.pdf")).unwrap_err();
+    assert!(err.0.contains("the book itself"), "{err}");
+    let err = export(&book, None, &opts(1), &book).unwrap_err();
+    assert!(err.0.contains("the book itself"), "{err}");
 }

@@ -98,12 +98,18 @@ struct ExportRequest {
     creep_mm: f32,
     fold_marks: bool,
     collation_marks: bool,
+    /// One PDF per signature, named after `output` (e.g. book-sig01.pdf).
+    #[serde(default)]
+    per_signature: bool,
 }
 
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
 struct ExportResult {
+    /// The first (or only) file written.
     path: String,
+    /// Every file written, in print order.
+    files: Vec<String>,
     book_pages: usize,
     signatures: usize,
     sheets: usize,
@@ -111,7 +117,7 @@ struct ExportResult {
     output_pages: usize,
 }
 
-/// Write the imposed, print-ready PDF.
+/// Write the imposed, print-ready PDF, or one PDF per signature.
 #[tauri::command]
 async fn export_book(request: ExportRequest) -> Result<ExportResult, String> {
     let opts = ExportOptions {
@@ -127,8 +133,8 @@ async fn export_book(request: ExportRequest) -> Result<ExportResult, String> {
         creep_mm: request.creep_mm,
         fold_marks: request.fold_marks,
         collation_marks: request.collation_marks,
+        per_signature: request.per_signature,
     };
-    let output = request.output.clone();
     let summary = tauri::async_runtime::spawn_blocking(move || {
         tomecraft_export::export(request.source.as_ref(), Some(&request.pages), &opts, request.output.as_ref())
     })
@@ -136,8 +142,10 @@ async fn export_book(request: ExportRequest) -> Result<ExportResult, String> {
     .map_err(|e| e.to_string())?
     .map_err(|e| e.to_string())?;
 
+    let files: Vec<String> = summary.files.iter().map(|f| f.to_string_lossy().into_owned()).collect();
     Ok(ExportResult {
-        path: output,
+        path: files.first().cloned().unwrap_or_default(),
+        files,
         book_pages: summary.book_pages,
         signatures: summary.signatures,
         sheets: summary.sheets,
@@ -216,7 +224,8 @@ mod tests {
             "actualSize": false,
             "creepMm": 0.1,
             "foldMarks": true,
-            "collationMarks": false
+            "collationMarks": false,
+            "perSignature": true
         }"#;
         let r: ExportRequest = serde_json::from_str(json).unwrap();
         assert!(matches!(r.paper, PaperChoice::A4));
@@ -224,5 +233,6 @@ mod tests {
         assert_eq!(r.pages.len(), 4);
         assert_eq!(r.pages[1], layout::PageChoice { pdf_page: 2, split: Some(0.47) });
         assert!(!r.collation_marks);
+        assert!(r.per_signature);
     }
 }
