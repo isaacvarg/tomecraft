@@ -8,6 +8,7 @@ split two-page spreads, order the pages, impose them onto sheets, export.
 | Part | What |
 |---|---|
 | `crates/core` | Rust library: spread detection, page layout, signature imposition. No GUI, fully unit-tested. |
+| `crates/render` | Opens PDFs and renders page thumbnails with pdfium, on its own worker thread. |
 | `crates/cli` | `tomecraft` command-line tool on top of the core. Handy for checking the maths. |
 | `src-tauri` | Tauri 2 desktop app: exposes the core to the UI as commands. |
 | `src` | Svelte 5 + Vite frontend (the lavender/plum "sticker" look). |
@@ -35,10 +36,16 @@ Run the app with hot reload:
 cargo tauri dev
 ```
 
-Run the core tests:
+Run all tests (the render tests need pdfium, which the dev shell provides):
 
 ```bash
-cargo test -p tomecraft-core
+cargo test --workspace
+```
+
+Open a specific PDF on launch (also how "Open with Tomecraft" works):
+
+```bash
+cargo tauri dev -- -- path/to/book.pdf
 ```
 
 Try the imposition maths from the terminal:
@@ -73,7 +80,9 @@ cargo tauri build
 - [x] Signature imposition (sheets per signature, blank padding, back cover kept last, duplex flip)
 - [x] Spread detection and page mapping (pure logic)
 - [x] Signatures screen wired to the core
-- [ ] Read PDFs and render thumbnails (pdfium-render)
-- [ ] Pages screen: split/keep spreads, reorder
+- [x] Read PDFs and render thumbnails (pdfium-render)
+- [x] Import screen: file picker, drag-and-drop, open from the command line
+- [x] Pages screen: split or keep each spread
+- [ ] Pages screen: reorder, adjust split point
 - [ ] Write the imposed PDF (lopdf), with crop-based splitting, creep and fold marks
 - [ ] Export screen

@@ -1,7 +1,72 @@
 // Hide the console window on Windows release builds; harmless elsewhere.
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
-use tomecraft_core::imposition::{self, ImpositionOptions, Plan};
+use std::path::PathBuf;
+
+use serde::Serialize;
+use tauri::{
+    Manager, State,
+    http::{Response, StatusCode, header},
+};
+use tomecraft_core::{
+    imposition::{self, ImpositionOptions, Plan},
+    layout,
+};
+use tomecraft_render::Renderer;
+
+struct AppState {
+    renderer: Renderer,
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct PdfPage {
+    width: f32,
+    height: f32,
+    /// Looks like a two-page spread, so it's split by default.
+    spread: bool,
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct Book {
+    doc_id: u64,
+    path: String,
+    name: String,
+    pages: Vec<PdfPage>,
+}
+
+/// Open a PDF and report its pages. Thumbnails are fetched separately through
+/// the `thumb://` scheme.
+#[tauri::command]
+async fn open_book(path: String, state: State<'_, AppState>) -> Result<Book, String> {
+    let renderer = state.renderer.clone();
+    let path = PathBuf::from(path);
+    let opened = tauri::async_runtime::spawn_blocking({
+        let path = path.clone();
+        move || renderer.open(&path)
+    })
+    .await
+    .map_err(|e| e.to_string())?
+    .map_err(|e| e.to_string())?;
+
+    Ok(Book {
+        doc_id: opened.doc_id,
+        name: path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default(),
+        path: path.to_string_lossy().into_owned(),
+        pages: opened
+            .page_sizes
+            .iter()
+            .map(|s| PdfPage { width: s.width, height: s.height, spread: layout::looks_like_spread(*s) })
+            .collect(),
+    })
+}
+
+/// A PDF passed on the command line (e.g. "Open with Tomecraft"), if any.
+#[tauri::command]
+fn startup_file() -> Option<String> {
+    std::env::args().skip(1).find(|a| a.to_lowercase().ends_with(".pdf"))
+}
 
 /// Plan the signatures for a book of `pages` pages.
 #[tauri::command]
@@ -9,9 +74,50 @@ fn plan_signatures(pages: usize, options: ImpositionOptions) -> Plan {
     imposition::plan(pages, options)
 }
 
+/// `thumb://localhost/<doc_id>/<page>?h=<pixels>` → JPEG of that PDF page.
+fn serve_thumbnail(renderer: &Renderer, uri: &tauri::http::Uri) -> Response<Vec<u8>> {
+    let not_found = |msg: String| {
+        Response::builder()
+            .status(StatusCode::NOT_FOUND)
+            .header(header::CONTENT_TYPE, "text/plain")
+            .body(msg.into_bytes())
+            .unwrap()
+    };
+    let mut parts = uri.path().trim_matches('/').split('/');
+    let (Some(Ok(doc_id)), Some(Ok(page))) =
+        (parts.next().map(str::parse::<u64>), parts.next().map(str::parse::<usize>))
+    else {
+        return not_found(format!("bad thumbnail address: {uri}"));
+    };
+    let height = uri
+        .query()
+        .and_then(|q| q.split('&').find_map(|kv| kv.strip_prefix("h=")))
+        .and_then(|h| h.parse().ok())
+        .unwrap_or(240);
+
+    match renderer.thumbnail(doc_id, page, height) {
+        Ok(jpeg) => Response::builder()
+            .header(header::CONTENT_TYPE, "image/jpeg")
+            // The doc id is in the address, so a given address never changes.
+            .header(header::CACHE_CONTROL, "max-age=31536000, immutable")
+            .body(jpeg)
+            .unwrap(),
+        Err(e) => not_found(e.to_string()),
+    }
+}
+
 fn main() {
+    let renderer = Renderer::start().expect("couldn't load pdfium");
+
     tauri::Builder::default()
-        .invoke_handler(tauri::generate_handler![plan_signatures])
+        .plugin(tauri_plugin_dialog::init())
+        .manage(AppState { renderer })
+        .register_asynchronous_uri_scheme_protocol("thumb", |ctx, request, responder| {
+            let renderer = ctx.app_handle().state::<AppState>().renderer.clone();
+            let uri = request.uri().clone();
+            std::thread::spawn(move || responder.respond(serve_thumbnail(&renderer, &uri)));
+        })
+        .invoke_handler(tauri::generate_handler![open_book, startup_file, plan_signatures])
         .run(tauri::generate_context!())
         .expect("error while running Tomecraft");
 }

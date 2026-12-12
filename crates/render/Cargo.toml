@@ -1,0 +1,12 @@
+[package]
+name = "tomecraft-render"
+description = "Read PDFs and render page thumbnails with pdfium"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+tomecraft-core.workspace = true
+# API level 7881 is the newest one that the nixpkgs pdfium build (8110) fully provides.
+pdfium-render = { version = "0.9.7", default-features = false, features = ["pdfium_7881", "image_latest", "thread_safe"] }
+image = { version = "0.25", default-features = false, features = ["jpeg"] }

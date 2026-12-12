@@ -91,3 +91,27 @@ input[type="range"], input[type="checkbox"] { accent-color: var(--pink); }
   .pill, .chip { transition: transform 120ms ease; }
   .pill:active, .chip:active { transform: translateY(2px); }
 }
+
+/* Workspace layout: steps | canvas | settings. Each step renders its own
+   canvas and settings panels. */
+.workspace { display: flex; flex-wrap: wrap; gap: 20px; align-items: flex-start; }
+.workspace > .steps { flex: 1 1 200px; max-width: 230px; padding: 16px 12px; gap: 6px; }
+.workspace > .canvas { flex: 999 1 560px; min-width: 0; }
+.workspace > .settings { flex: 1 1 270px; max-width: 320px; }
+
+/* Shared bits used across steps */
+h1 { margin: 0; font-family: var(--hand); font-weight: 700; font-size: 36px; line-height: 1; }
+.title-row { display: flex; flex-wrap: wrap; align-items: center; gap: 10px 12px; }
+.soft { color: var(--soft); font-size: 14px; }
+.small { font-size: 12px; }
+.section { font-family: var(--hand); font-weight: 700; font-size: 22px; line-height: 1; }
+.panel-title { font-family: var(--hand); font-weight: 700; font-size: 26px; line-height: 1; }
+.note { padding: 12px; border-radius: 14px; background: var(--chip); font-size: 13px; line-height: 1.45; }
+.notice { margin: 0; padding: 12px 14px; border-radius: 14px; background: var(--pink-soft); color: #2e1f3d; font-size: 14px; }
+.row { display: flex; flex-wrap: wrap; gap: 8px; }
+.field { display: flex; flex-direction: column; gap: 8px; font-size: 14px; font-weight: 700; }
+.field input[type="number"] { min-height: 40px; padding: 0 12px; border-radius: 12px; border: 2px solid var(--line); background: var(--chip); font-weight: 500; }
+.check { display: flex; align-items: center; gap: 10px; font-size: 14px; font-weight: 700; }
+.check input { width: 20px; height: 20px; }
+.facts { display: flex; flex-direction: column; gap: 10px; font-size: 14px; }
+.facts div { display: flex; justify-content: space-between; gap: 12px; }
