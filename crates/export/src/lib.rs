@@ -17,12 +17,14 @@ use std::{
 
 use lopdf::{Dictionary, Document, Object, ObjectId, Stream, dictionary};
 use tomecraft_core::{
-    imposition::{self, ImpositionOptions, Side, Slot},
+    imposition::{self, ImpositionOptions, ManualBacks, Side, Slot},
     layout::{self, BookPage, PageChoice, PdfPageSize},
 };
 
 mod geometry;
+mod test_sheet;
 use geometry::{Matrix, Rect};
+pub use test_sheet::test_sheet;
 
 const MM: f32 = 72.0 / 25.4;
 /// Refuse page content that decompresses to more than this (guards against zip bombs).
@@ -99,6 +101,8 @@ pub struct ExportOptions {
     pub collation_marks: bool,
     /// Write each signature to its own PDF instead of one file for the whole
     /// book. The files are named after the output path (see [`signature_path`]).
+    /// Printing one side at a time always writes per signature, two files each
+    /// (see [`print_run_path`]).
     pub per_signature: bool,
 }
 
@@ -125,8 +129,8 @@ pub struct ExportSummary {
     pub blanks: usize,
     /// Pages in the written PDF (two per sheet: front and back).
     pub output_pages: usize,
-    /// The files written, in print order: the output path itself, or one file
-    /// per signature.
+    /// The files written, in print order: the output path itself, one file per
+    /// signature, or a fronts file and a backs file per signature.
     pub files: Vec<PathBuf>,
 }
 
@@ -137,6 +141,51 @@ pub fn signature_path(out: &Path, index: usize, count: usize) -> PathBuf {
     let width = count.to_string().len().max(2);
     let stem = out.file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_else(|| "booklet".into());
     out.with_file_name(format!("{stem}-sig{:0width$}.pdf", index + 1))
+}
+
+/// One pass through the printer when printing one side at a time.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PrintRun {
+    Fronts,
+    Backs,
+}
+
+/// Where a fronts or backs run goes, named after `base` so the two sort in
+/// printing order: `book-sig01.pdf` → `book-sig01-1-fronts.pdf`, `book-sig01-2-backs.pdf`.
+pub fn print_run_path(base: &Path, run: PrintRun) -> PathBuf {
+    let stem = base.file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_else(|| "booklet".into());
+    let suffix = match run {
+        PrintRun::Fronts => "1-fronts",
+        PrintRun::Backs => "2-backs",
+    };
+    base.with_file_name(format!("{stem}-{suffix}.pdf"))
+}
+
+/// The files an export writes and the output pages each holds, as indices
+/// into the full list of pages (sheet by sheet, front then back).
+fn output_files(plan: &imposition::Plan, opts: &ExportOptions, out: &Path) -> Vec<(PathBuf, Vec<usize>)> {
+    let count = plan.signatures.len();
+    let mut files = Vec::new();
+    let mut first = 0;
+    for (g, sig) in plan.signatures.iter().enumerate() {
+        let sheets: Vec<usize> = (first..first + sig.sheets.len()).collect();
+        first += sig.sheets.len();
+        if plan.one_side_at_a_time {
+            let base = signature_path(out, g, count);
+            let backs = ManualBacks { reverse: plan.reverse_backs, rotate: plan.rotate_backs };
+            files.push((print_run_path(&base, PrintRun::Fronts), sheets.iter().map(|s| 2 * s).collect()));
+            files.push((
+                print_run_path(&base, PrintRun::Backs),
+                backs.sheet_order(sheets.len()).into_iter().map(|k| 2 * sheets[k] + 1).collect(),
+            ));
+        } else if opts.per_signature {
+            files.push((signature_path(out, g, count), sheets.iter().flat_map(|s| [2 * s, 2 * s + 1]).collect()));
+        }
+    }
+    if files.is_empty() {
+        files.push((out.to_path_buf(), (0..2 * first).collect()));
+    }
+    files
 }
 
 /// Whether two paths name the same file (when both exist; otherwise compares them as given).
@@ -186,7 +235,9 @@ pub fn page_sizes(source: &Path) -> Result<Vec<PdfPageSize>> {
 }
 
 /// Write the imposed PDF for `source` to `out`, or with
-/// [`ExportOptions::per_signature`] one PDF per signature next to it.
+/// [`ExportOptions::per_signature`] one PDF per signature next to it. When
+/// printing one side at a time, each signature gets a fronts file and a backs
+/// file next to `out` instead.
 ///
 /// `layout` lists every source page once, in book order, each kept whole or
 /// cut at a chosen point (see [`layout::PageChoice`]). `None` keeps the PDF's
@@ -221,20 +272,13 @@ pub fn export(source: &Path, layout: Option<&[PageChoice]>, opts: &ExportOptions
     let pages_id = doc.new_object_id();
     let mut forms: HashMap<usize, ObjectId> = HashMap::new();
     let mut kids = Vec::new();
-    // Where each signature's pages start in `kids`.
-    let mut sig_starts = Vec::with_capacity(plan.signatures.len());
 
-    let files: Vec<PathBuf> = if opts.per_signature {
-        (0..plan.signatures.len()).map(|g| signature_path(out, g, plan.signatures.len())).collect()
-    } else {
-        vec![out.to_path_buf()]
-    };
-    if let Some(f) = files.iter().find(|f| same_file(f, source)) {
+    let files = output_files(&plan, opts, out);
+    if let Some((f, _)) = files.iter().find(|(f, _)| same_file(f, source)) {
         return Err(ExportError(format!("{} is the book itself: choose another name", f.display())));
     }
 
     for (g, sig) in plan.signatures.iter().enumerate() {
-        sig_starts.push(kids.len());
         for (k, sheet) in sig.sheets.iter().enumerate() {
             let shift = creep * k as f32;
             let collation = (opts.collation_marks && k == 0).then_some(g);
@@ -242,7 +286,7 @@ pub fn export(source: &Path, layout: Option<&[PageChoice]>, opts: &ExportOptions
                 let mut used: Vec<usize> = Vec::new();
                 let mut ops = String::new();
                 if is_back && plan.rotate_backs {
-                    ops += &format!("q {} cm\n", Matrix([-1.0, 0.0, 0.0, -1.0, sheet_w, sheet_h]));
+                    ops += &upside_down(sheet_w, sheet_h);
                 }
                 draw_side(
                     &mut doc,
@@ -298,18 +342,17 @@ pub fn export(source: &Path, layout: Option<&[PageChoice]>, opts: &ExportOptions
     doc.prune_objects();
     doc.compress();
 
-    if opts.per_signature {
-        // Each file is the combined document cut down to one signature's
-        // pages, so its pages are exactly those of the combined export.
-        sig_starts.push(kids.len());
-        for (path, range) in files.iter().zip(sig_starts.windows(2)) {
+    if let [(path, _)] = &files[..] {
+        save(&mut doc, path)?;
+    } else {
+        // Each file is the combined document cut down to some of its pages,
+        // so its pages are exactly those of the combined export.
+        for (path, pages) in &files {
             let mut part = doc.clone();
-            set_kids(&mut part, pages_id, kids[range[0]..range[1]].to_vec());
+            set_kids(&mut part, pages_id, pages.iter().map(|&i| kids[i].clone()).collect());
             part.prune_objects();
             save(&mut part, path)?;
         }
-    } else {
-        save(&mut doc, out)?;
     }
 
     Ok(ExportSummary {
@@ -318,7 +361,7 @@ pub fn export(source: &Path, layout: Option<&[PageChoice]>, opts: &ExportOptions
         sheets: plan.sheet_count(),
         blanks: plan.blanks,
         output_pages,
-        files,
+        files: files.into_iter().map(|(f, _)| f).collect(),
     })
 }
 
@@ -330,7 +373,7 @@ fn set_kids(doc: &mut Document, pages_id: ObjectId, kids: Vec<Object>) {
     );
 }
 
-fn save(doc: &mut Document, path: &Path) -> Result<()> {
+pub(crate) fn save(doc: &mut Document, path: &Path) -> Result<()> {
     doc.save(path).map(drop).map_err(|e| ExportError(format!("couldn't write {}: {e}", path.display())))
 }
 
@@ -412,6 +455,11 @@ fn make_form(doc: &mut Document, src: &SourcePage) -> Result<ObjectId> {
     Ok(doc.add_object(Stream::new(dict, content)))
 }
 
+/// Starts drawing upside down (180° about the sheet's centre); end with `Q`.
+fn upside_down(w: f32, h: f32) -> String {
+    format!("q {} cm\n", Matrix([-1.0, 0.0, 0.0, -1.0, w, h]))
+}
+
 fn fold_marks(w: f32, h: f32) -> String {
     let x = num(w / 2.0);
     format!("q 0.5 w 0.45 G {x} 0 m {x} 14 l S {x} {} m {x} {} l S Q\n", num(h - 14.0), num(h))
@@ -479,7 +527,7 @@ fn rect(doc: &Document, obj: &Object) -> Option<Rect> {
     Some(Rect { x: x0.min(x1), y: y0.min(y1), w: (x1 - x0).abs(), h: (y1 - y0).abs() })
 }
 
-fn num(v: f32) -> String {
+pub(crate) fn num(v: f32) -> String {
     geometry::num(v)
 }
 

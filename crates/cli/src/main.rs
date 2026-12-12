@@ -1,8 +1,8 @@
 use std::{path::PathBuf, process::ExitCode};
 
-use clap::{Parser, Subcommand, ValueEnum};
+use clap::{Args, Parser, Subcommand, ValueEnum};
 use tomecraft_core::{
-    imposition::{self, DuplexFlip, ImpositionOptions, Slot},
+    imposition::{self, DuplexFlip, ImpositionOptions, ManualBacks, Printing, Slot},
     layout,
 };
 use tomecraft_export::{ExportOptions, PageScale, Paper};
@@ -38,8 +38,15 @@ enum Command {
         input: PathBuf,
         /// Where to write the imposed PDF. With --per-signature, the files are
         /// named after it: -o book.pdf writes book-sig01.pdf, book-sig02.pdf, …
+        /// With --manual-duplex: book-sig01-1-fronts.pdf, book-sig01-2-backs.pdf, …
         #[arg(short, long)]
         output: PathBuf,
+        /// For printers without automatic duplex: write each signature's fronts
+        /// and backs to separate files, to print one side at a time.
+        #[arg(long)]
+        manual_duplex: bool,
+        #[command(flatten)]
+        backs: BackArgs,
         /// Write each signature to its own PDF instead of one file.
         #[arg(long)]
         per_signature: bool,
@@ -47,7 +54,7 @@ enum Command {
         #[arg(long, default_value_t = 4)]
         sheets: usize,
         /// How your printer flips the paper for double-sided printing.
-        #[arg(long, value_enum, default_value_t = Flip::Short)]
+        #[arg(long, value_enum, default_value_t = Flip::Short, conflicts_with = "manual_duplex")]
         flip: Flip,
         #[arg(long, value_enum, default_value_t = PaperArg::Letter)]
         paper: PaperArg,
@@ -76,6 +83,60 @@ enum Command {
         #[arg(long)]
         no_collation_marks: bool,
     },
+    /// Write a two-sheet test print for printing one side at a time, as a
+    /// fronts file and a backs file (test.pdf → test-1-fronts.pdf,
+    /// test-2-backs.pdf). Print the fronts, turn the stack over, print the
+    /// backs: each sheet should say the same letter on both sides, the right
+    /// way up. If not, change --reverse-backs or --rotate-backs.
+    TestSheet {
+        /// Name for the test files.
+        output: PathBuf,
+        #[arg(long, value_enum, default_value_t = PaperArg::Letter)]
+        paper: PaperArg,
+        #[command(flatten)]
+        backs: BackArgs,
+    },
+}
+
+/// How the backs are prepared when printing one side at a time. The defaults
+/// suit a printer that feeds from a rear tray and stacks its output face up.
+#[derive(Args)]
+struct BackArgs {
+    /// Print the backs last sheet first (usual for printers that stack face down).
+    #[arg(long, overrides_with = "no_reverse_backs")]
+    reverse_backs: bool,
+    /// Print the backs first sheet first (the default).
+    #[arg(long)]
+    no_reverse_backs: bool,
+    /// Turn the backs upside down (the default): right when you put the stack
+    /// back with the edge that came out first going in first again.
+    #[arg(long)]
+    rotate_backs: bool,
+    /// Leave the backs the right way up: right when you turn the stack end over
+    /// end, so the edge that came out first goes in last.
+    #[arg(long, overrides_with = "rotate_backs")]
+    no_rotate_backs: bool,
+}
+
+impl BackArgs {
+    fn backs(&self) -> ManualBacks {
+        // Each pair overrides itself, so at most one of the two is set.
+        let default = ManualBacks::default();
+        ManualBacks {
+            reverse: self.reverse_backs || (!self.no_reverse_backs && default.reverse),
+            rotate: self.rotate_backs || (!self.no_rotate_backs && default.rotate),
+        }
+    }
+}
+
+fn paper_of(p: PaperArg) -> Paper {
+    match p {
+        PaperArg::Letter => Paper::Letter,
+        PaperArg::Legal => Paper::Legal,
+        PaperArg::Tabloid => Paper::Tabloid,
+        PaperArg::A4 => Paper::A4,
+        PaperArg::A3 => Paper::A3,
+    }
 }
 
 #[derive(Clone, Copy, ValueEnum)]
@@ -105,6 +166,25 @@ fn flip_of(f: Flip) -> DuplexFlip {
         Flip::Short => DuplexFlip::ShortEdge,
         Flip::Long => DuplexFlip::LongEdge,
     }
+}
+
+/// How to print each pair of files, matching the back settings.
+fn manual_steps(backs: ManualBacks) -> String {
+    let turn = if backs.rotate {
+        "turn it over and put it back in the tray with the edge that came out first going in first again"
+    } else {
+        "turn it over end to end and put it back in the tray, so the edge that came out first goes in last"
+    };
+    format!(
+        "To print: print the 1-fronts file. Take the stack out without reordering it, {turn}. \
+         Then print the 2-backs file{}.",
+        match (backs.reverse, backs.rotate) {
+            (false, false) => "",
+            (true, false) => " (it starts with the last sheet, to match)",
+            (false, true) => " (its pages are upside down, to match)",
+            (true, true) => " (it starts with the last sheet and its pages are upside down, to match)",
+        }
+    )
 }
 
 fn parse_split_at(s: &str) -> Result<(usize, f32), String> {
@@ -153,6 +233,7 @@ fn main() -> ExitCode {
                     sheets_per_signature: sheets,
                     keep_last_page_last: !pad_at_end,
                     flip: flip_of(flip),
+                    ..Default::default()
                 },
             );
             println!(
@@ -181,6 +262,8 @@ fn main() -> ExitCode {
         Command::Export {
             input,
             output,
+            manual_duplex,
+            backs,
             per_signature,
             sheets,
             flip,
@@ -213,14 +296,10 @@ fn main() -> ExitCode {
                     sheets_per_signature: sheets,
                     keep_last_page_last: !pad_at_end,
                     flip: flip_of(flip),
+                    printing: if manual_duplex { Printing::OneSideAtATime } else { Printing::BothSides },
+                    backs: backs.backs(),
                 },
-                paper: match paper {
-                    PaperArg::Letter => Paper::Letter,
-                    PaperArg::Legal => Paper::Legal,
-                    PaperArg::Tabloid => Paper::Tabloid,
-                    PaperArg::A4 => Paper::A4,
-                    PaperArg::A3 => Paper::A3,
-                },
+                paper: paper_of(paper),
                 scale: if actual_size { PageScale::Actual } else { PageScale::Fit },
                 creep_mm: creep,
                 fold_marks: !no_fold_marks,
@@ -237,6 +316,30 @@ fn main() -> ExitCode {
                     println!(
                         "wrote {wrote}: {} book pages, {} signatures, {} sheets ({} pdf pages), {} blank",
                         s.book_pages, s.signatures, s.sheets, s.output_pages, s.blanks
+                    );
+                    if manual_duplex {
+                        println!("{}", manual_steps(opts.imposition.backs));
+                    }
+                }
+                Err(e) => {
+                    eprintln!("tomecraft: {e}");
+                    return ExitCode::FAILURE;
+                }
+            }
+        }
+        Command::TestSheet { output, paper, backs } => {
+            let backs = backs.backs();
+            match tomecraft_export::test_sheet(paper_of(paper), backs, &output) {
+                Ok(files) => {
+                    for f in &files {
+                        println!("wrote {}", f.display());
+                    }
+                    println!("{}", manual_steps(backs));
+                    println!(
+                        "Then check: each sheet should say the same letter on both sides (if not, add {}),\n\
+                         and side 2 should be the right way up when you turn the sheet like a page (if not, add {}).",
+                        if backs.reverse { "--no-reverse-backs" } else { "--reverse-backs" },
+                        if backs.rotate { "--no-rotate-backs" } else { "--rotate-backs" },
                     );
                 }
                 Err(e) => {
@@ -280,5 +383,28 @@ mod tests {
         );
         assert!(choose_pages(&sizes, &[], &[], &[1, 2, 3]).unwrap_err().contains("3 pages"));
         assert!(choose_pages(&sizes, &[], &[], &[1, 2, 3, 9]).unwrap_err().contains("no page 9"));
+    }
+
+    #[test]
+    fn back_flags_override_the_defaults() {
+        let parse = |args: &[&str]| {
+            let mut all = vec!["tomecraft", "test-sheet", "t.pdf"];
+            all.extend_from_slice(args);
+            match Cli::try_parse_from(all).unwrap().command {
+                Command::TestSheet { backs, .. } => backs.backs(),
+                _ => unreachable!(),
+            }
+        };
+        assert_eq!(parse(&[]), ManualBacks::default());
+        assert_eq!(parse(&["--reverse-backs", "--no-rotate-backs"]), ManualBacks { reverse: true, rotate: false });
+        assert!(!parse(&["--reverse-backs", "--no-reverse-backs"]).reverse);
+        assert!(parse(&["--no-rotate-backs", "--rotate-backs"]).rotate);
+    }
+
+    #[test]
+    fn flip_does_not_go_with_manual_duplex() {
+        let args = ["tomecraft", "export", "b.pdf", "-o", "o.pdf", "--manual-duplex"];
+        assert!(Cli::try_parse_from(args).is_ok());
+        assert!(Cli::try_parse_from(args.iter().chain(&["--flip", "long"])).is_err());
     }
 }

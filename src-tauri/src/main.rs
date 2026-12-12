@@ -9,7 +9,7 @@ use tauri::{
     http::{Response, StatusCode, header},
 };
 use tomecraft_core::{
-    imposition::{self, ImpositionOptions, Plan},
+    imposition::{self, ImpositionOptions, ManualBacks, Plan},
     layout,
 };
 use tomecraft_export::{ExportOptions, PageScale, Paper};
@@ -117,18 +117,23 @@ struct ExportResult {
     output_pages: usize,
 }
 
-/// Write the imposed, print-ready PDF, or one PDF per signature.
+fn paper_of(p: PaperChoice) -> Paper {
+    match p {
+        PaperChoice::Letter => Paper::Letter,
+        PaperChoice::Legal => Paper::Legal,
+        PaperChoice::Tabloid => Paper::Tabloid,
+        PaperChoice::A4 => Paper::A4,
+        PaperChoice::A3 => Paper::A3,
+    }
+}
+
+/// Write the imposed, print-ready PDF, one PDF per signature, or (printing one
+/// side at a time) a fronts and a backs PDF per signature.
 #[tauri::command]
 async fn export_book(request: ExportRequest) -> Result<ExportResult, String> {
     let opts = ExportOptions {
         imposition: request.imposition,
-        paper: match request.paper {
-            PaperChoice::Letter => Paper::Letter,
-            PaperChoice::Legal => Paper::Legal,
-            PaperChoice::Tabloid => Paper::Tabloid,
-            PaperChoice::A4 => Paper::A4,
-            PaperChoice::A3 => Paper::A3,
-        },
+        paper: paper_of(request.paper),
         scale: if request.actual_size { PageScale::Actual } else { PageScale::Fit },
         creep_mm: request.creep_mm,
         fold_marks: request.fold_marks,
@@ -152,6 +157,19 @@ async fn export_book(request: ExportRequest) -> Result<ExportResult, String> {
         blanks: summary.blanks,
         output_pages: summary.output_pages,
     })
+}
+
+/// Write the two-sheet test print for printing one side at a time: a fronts
+/// file and a backs file named after `output`. Returns both, in printing order.
+#[tauri::command]
+async fn write_test_sheet(output: String, paper: PaperChoice, backs: ManualBacks) -> Result<Vec<String>, String> {
+    let files = tauri::async_runtime::spawn_blocking(move || {
+        tomecraft_export::test_sheet(paper_of(paper), backs, output.as_ref())
+    })
+    .await
+    .map_err(|e| e.to_string())?
+    .map_err(|e| e.to_string())?;
+    Ok(files.iter().map(|f| f.to_string_lossy().into_owned()).collect())
 }
 
 /// `thumb://localhost/<doc_id>/<page>?h=<pixels>` → JPEG of that PDF page.
@@ -198,7 +216,7 @@ fn main() {
             let uri = request.uri().clone();
             std::thread::spawn(move || responder.respond(serve_thumbnail(&renderer, &uri)));
         })
-        .invoke_handler(tauri::generate_handler![open_book, startup_file, plan_signatures, export_book])
+        .invoke_handler(tauri::generate_handler![open_book, startup_file, plan_signatures, export_book, write_test_sheet])
         .run(tauri::generate_context!())
         .expect("error while running Tomecraft");
 }
@@ -219,7 +237,13 @@ mod tests {
                 { "pdfPage": 1, "split": 0.5 },
                 { "pdfPage": 3, "split": null }
             ],
-            "imposition": { "sheetsPerSignature": 4, "keepLastPageLast": true, "flip": "longEdge" },
+            "imposition": {
+                "sheetsPerSignature": 4,
+                "keepLastPageLast": true,
+                "flip": "longEdge",
+                "printing": "oneSideAtATime",
+                "backs": { "reverse": true, "rotate": false }
+            },
             "paper": "a4",
             "actualSize": false,
             "creepMm": 0.1,
@@ -230,9 +254,20 @@ mod tests {
         let r: ExportRequest = serde_json::from_str(json).unwrap();
         assert!(matches!(r.paper, PaperChoice::A4));
         assert_eq!(r.imposition.flip, tomecraft_core::imposition::DuplexFlip::LongEdge);
+        assert!(r.imposition.one_side_at_a_time());
+        assert_eq!(r.imposition.backs, ManualBacks { reverse: true, rotate: false });
         assert_eq!(r.pages.len(), 4);
         assert_eq!(r.pages[1], layout::PageChoice { pdf_page: 2, split: Some(0.47) });
         assert!(!r.collation_marks);
         assert!(r.per_signature);
+    }
+
+    /// Requests from before printing one side at a time existed still work.
+    #[test]
+    fn imposition_without_printer_settings_prints_both_sides() {
+        let o: ImpositionOptions =
+            serde_json::from_str(r#"{ "sheetsPerSignature": 4, "keepLastPageLast": true, "flip": "shortEdge" }"#).unwrap();
+        assert!(!o.one_side_at_a_time());
+        assert_eq!(o.backs, ManualBacks::default());
     }
 }

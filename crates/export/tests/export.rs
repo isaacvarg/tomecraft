@@ -2,10 +2,12 @@ use std::path::{Path, PathBuf};
 
 use lopdf::Document;
 use tomecraft_core::{
-    imposition::{DuplexFlip, ImpositionOptions},
+    imposition::{DuplexFlip, ImpositionOptions, ManualBacks, Printing},
     layout::PageChoice,
 };
-use tomecraft_export::{ExportOptions, Paper, export, page_sizes, signature_path};
+use tomecraft_export::{
+    ExportOptions, Paper, PrintRun, export, page_sizes, print_run_path, signature_path, test_sheet,
+};
 
 // Portrait cover, two 2-page spreads, portrait back cover.
 const FIXTURE: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../render/tests/fixtures/spreads.pdf");
@@ -258,4 +260,201 @@ fn never_overwrites_the_book() {
     assert!(err.0.contains("the book itself"), "{err}");
     let err = export(&book, None, &opts(1), &book).unwrap_err();
     assert!(err.0.contains("the book itself"), "{err}");
+}
+
+fn one_side_at_a_time(sheets: usize, reverse: bool, rotate: bool) -> ExportOptions {
+    ExportOptions {
+        imposition: ImpositionOptions {
+            sheets_per_signature: sheets,
+            printing: Printing::OneSideAtATime,
+            backs: ManualBacks { reverse, rotate },
+            ..Default::default()
+        },
+        creep_mm: 0.2,
+        ..Default::default()
+    }
+}
+
+fn file_names(files: &[PathBuf]) -> Vec<String> {
+    files.iter().map(|f| f.file_name().unwrap().to_string_lossy().into_owned()).collect()
+}
+
+#[test]
+fn one_side_at_a_time_writes_fronts_then_backs_for_each_signature() {
+    // Spreads split: 6 book pages in 1-sheet signatures, so 2 signatures.
+    let dir = out_dir("manual-names");
+    let path = dir.join("book.pdf");
+    let s = export(Path::new(FIXTURE), None, &one_side_at_a_time(1, false, true), &path).unwrap();
+    assert_eq!(
+        file_names(&s.files),
+        ["book-sig01-1-fronts.pdf", "book-sig01-2-backs.pdf", "book-sig02-1-fronts.pdf", "book-sig02-2-backs.pdf"]
+    );
+    assert!(!path.exists(), "no combined file is written");
+    let mut on_disk: Vec<_> = std::fs::read_dir(&dir).unwrap().map(|e| e.unwrap().path()).collect();
+    on_disk.sort();
+    assert_eq!(on_disk, s.files, "only the run files, sorting in printing order");
+    assert_eq!(s.output_pages, 4);
+}
+
+#[test]
+fn one_side_at_a_time_ignores_the_one_file_setting() {
+    let dir = out_dir("manual-per-signature");
+    for per_signature in [false, true] {
+        let o = ExportOptions { per_signature, ..one_side_at_a_time(1, false, true) };
+        let s = export(Path::new(FIXTURE), None, &o, &dir.join("book.pdf")).unwrap();
+        assert_eq!(s.files.len(), 4, "per_signature: {per_signature}");
+    }
+}
+
+#[test]
+fn each_run_file_has_one_page_per_sheet() {
+    // Every spread split: 8 book pages; 2 sheets per signature makes one
+    // signature of 2 sheets, 1 sheet per signature makes two of one sheet.
+    let layout: Vec<_> = (0..4).map(|i| page(i, Some(0.5))).collect();
+    for (sheets, files) in [(2, 2), (1, 4)] {
+        let dir = out_dir(&format!("manual-pages-{sheets}"));
+        let s = export(Path::new(FIXTURE), Some(&layout), &one_side_at_a_time(sheets, true, true), &dir.join("b.pdf"))
+            .unwrap();
+        assert_eq!(s.files.len(), files);
+        for f in &s.files {
+            assert_eq!(page_contents(f).len(), sheets, "{}", f.display());
+        }
+    }
+}
+
+/// The interleaved (automatic duplex) export's pages, split into the fronts and
+/// backs of each signature: `[(fronts, backs)]`.
+fn interleaved_sides(layout: &[PageChoice], sheets: usize, rotate: bool, name: &str) -> Vec<(Vec<String>, Vec<String>)> {
+    let flip = if rotate { DuplexFlip::LongEdge } else { DuplexFlip::ShortEdge };
+    let o = ExportOptions {
+        imposition: ImpositionOptions { sheets_per_signature: sheets, flip, ..Default::default() },
+        creep_mm: 0.2,
+        ..Default::default()
+    };
+    let path = out(name);
+    export(Path::new(FIXTURE), Some(layout), &o, &path).unwrap();
+    page_contents(&path)
+        .chunks(2 * sheets)
+        .map(|sig| {
+            let fronts = sig.iter().step_by(2).cloned().collect();
+            let backs = sig.iter().skip(1).step_by(2).cloned().collect();
+            (fronts, backs)
+        })
+        .collect()
+}
+
+#[test]
+fn fronts_and_backs_hold_exactly_the_interleaved_pages() {
+    // 8 book pages, 2 sheets per signature: one signature whose inner sheet is
+    // shifted by creep, so the two sheets' pages differ. 1 sheet per signature:
+    // two signatures with different collation marks.
+    let layout: Vec<_> = (0..4).map(|i| page(i, Some(0.5))).collect();
+    for sheets in [1, 2] {
+        for rotate in [false, true] {
+            let want = interleaved_sides(&layout, sheets, rotate, &format!("interleaved-{sheets}-{rotate}.pdf"));
+            for reverse in [false, true] {
+                let dir = out_dir(&format!("manual-match-{sheets}-{rotate}-{reverse}"));
+                let s = export(
+                    Path::new(FIXTURE),
+                    Some(&layout),
+                    &one_side_at_a_time(sheets, reverse, rotate),
+                    &dir.join("b.pdf"),
+                )
+                .unwrap();
+                let runs: Vec<Vec<String>> = s.files.iter().map(|f| page_contents(f)).collect();
+                assert_eq!(runs.len(), 2 * want.len());
+                for (g, (fronts, backs)) in want.iter().enumerate() {
+                    let case = format!("{sheets} sheets, rotate {rotate}, reverse {reverse}, signature {g}");
+                    assert_eq!(&runs[2 * g], fronts, "{case}");
+                    let mut got_backs = runs[2 * g + 1].clone();
+                    if reverse {
+                        got_backs.reverse();
+                    }
+                    assert_eq!(&got_backs, backs, "{case}");
+                }
+                // Together, exactly the pages of the interleaved export.
+                let mut all: Vec<&String> = runs.iter().flatten().collect();
+                let mut expected: Vec<&String> = want.iter().flat_map(|(f, b)| f.iter().chain(b)).collect();
+                all.sort();
+                expected.sort();
+                assert_eq!(all, expected);
+            }
+        }
+    }
+}
+
+#[test]
+fn reverse_puts_the_last_sheets_back_first() {
+    let layout: Vec<_> = (0..4).map(|i| page(i, Some(0.5))).collect();
+    let backs = |reverse: bool| {
+        let dir = out_dir(&format!("manual-reverse-{reverse}"));
+        let s = export(Path::new(FIXTURE), Some(&layout), &one_side_at_a_time(2, reverse, false), &dir.join("b.pdf"))
+            .unwrap();
+        page_contents(&s.files[1])
+    };
+    let (forward, reversed) = (backs(false), backs(true));
+    assert_ne!(forward[0], forward[1], "creep makes the sheets differ");
+    assert_eq!(reversed, vec![forward[1].clone(), forward[0].clone()]);
+}
+
+#[test]
+fn rotate_turns_only_the_backs_upside_down() {
+    for rotate in [false, true] {
+        let dir = out_dir(&format!("manual-rotate-{rotate}"));
+        let s = export(Path::new(FIXTURE), None, &one_side_at_a_time(1, false, rotate), &dir.join("b.pdf")).unwrap();
+        for (i, f) in s.files.iter().enumerate() {
+            let is_backs = i % 2 == 1;
+            for c in page_contents(f) {
+                assert_eq!(c.starts_with("q -1 0 0 -1 "), is_backs && rotate, "{}: {c}", f.display());
+            }
+        }
+    }
+}
+
+#[test]
+fn run_names_follow_the_base_name() {
+    let base = Path::new("/books/tome-sig03.pdf");
+    assert_eq!(print_run_path(base, PrintRun::Fronts), Path::new("/books/tome-sig03-1-fronts.pdf"));
+    assert_eq!(print_run_path(base, PrintRun::Backs), Path::new("/books/tome-sig03-2-backs.pdf"));
+}
+
+#[test]
+fn never_overwrites_the_book_with_a_run_file() {
+    let dir = out_dir("manual-no-overwrite");
+    let book = dir.join("book-sig01-2-backs.pdf");
+    std::fs::copy(FIXTURE, &book).unwrap();
+    let err = export(&book, None, &one_side_at_a_time(1, false, true), &dir.join("book.pdf")).unwrap_err();
+    assert!(err.0.contains("the book itself"), "{err}");
+}
+
+#[test]
+fn test_sheet_is_two_sheets_printed_as_fronts_then_backs() {
+    for reverse in [false, true] {
+        for rotate in [false, true] {
+            let dir = out_dir(&format!("test-sheet-{reverse}-{rotate}"));
+            let files = test_sheet(Paper::A4, ManualBacks { reverse, rotate }, &dir.join("test.pdf")).unwrap();
+            assert_eq!(file_names(&files), ["test-1-fronts.pdf", "test-2-backs.pdf"]);
+
+            let fronts = page_contents(&files[0]);
+            assert_eq!(fronts.len(), 2);
+            assert!(fronts[0].contains("(SIDE 1)") && fronts[0].contains("(sheet A)"), "{}", fronts[0]);
+            assert!(fronts[1].contains("(sheet B)"));
+            assert!(fronts.iter().all(|c| !c.starts_with("q -1 0 0 -1 ")), "fronts are never turned");
+            let edge = if rotate { "going in first again" } else { "goes in last" };
+            assert!(fronts[0].contains(edge), "{}", fronts[0]);
+
+            let backs = page_contents(&files[1]);
+            assert_eq!(backs.len(), 2);
+            let order: Vec<bool> = backs.iter().map(|c| c.contains("(sheet A)")).collect();
+            assert_eq!(order, if reverse { [false, true] } else { [true, false] });
+            for c in &backs {
+                assert!(c.contains("(SIDE 2)"), "{c}");
+                assert_eq!(c.starts_with("q -1 0 0 -1 "), rotate, "{c}");
+            }
+            let doc = Document::load(&files[1]).unwrap();
+            let id = doc.get_pages()[&1];
+            let media = doc.get_dictionary(id).unwrap().get(b"MediaBox").unwrap().as_array().unwrap();
+            assert_eq!(media[2].as_float().unwrap().round(), 842.0, "A4 landscape");
+        }
+    }
 }

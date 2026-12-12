@@ -51,6 +51,62 @@ impl DuplexFlip {
     }
 }
 
+/// How both sides of each sheet get printed.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+#[cfg_attr(feature = "serde", derive(serde::Deserialize), serde(rename_all = "camelCase"))]
+pub enum Printing {
+    /// The printer turns the paper over itself (automatic duplex), the way
+    /// [`ImpositionOptions::flip`] says.
+    #[default]
+    BothSides,
+    /// The printer has no automatic duplex: print every front, turn the stack
+    /// over by hand, put it back in the tray and print every back. The fronts
+    /// and backs are written to separate files (see [`ManualBacks`]).
+    OneSideAtATime,
+}
+
+/// How the backs are prepared when printing one side at a time.
+///
+/// Which settings are right depends on the printer and on how the stack is
+/// turned over, so both stay adjustable and the test sheet helps find them.
+/// The defaults suit a printer that feeds from a rear tray and stacks its
+/// output face up, like the Canon PIXMA G620:
+///
+/// - `reverse: false`. The fronts come out face up, last sheet on top. Turning
+///   the stack over puts the first sheet on top, blank side up, and a rear tray
+///   feeds the top sheet first. So the backs print in the same order as the
+///   fronts. (A printer that stacks face down, as most lasers do, ends up with
+///   the last sheet on top instead and needs `reverse: true`.)
+/// - `rotate: true`. The printer prints every page the same way round relative
+///   to the edge that goes in first. The guide asks you to turn the stack over
+///   and put it back with the edge that came out first going in first again,
+///   which is a turn along the sheet's long edge: like a long-edge duplex flip,
+///   that prints the backs upside down unless they are turned 180°. If you'd
+///   rather turn the stack end over end (the other edge going in first), the
+///   backs come out the right way up and `rotate` should be off.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize), serde(rename_all = "camelCase", default))]
+pub struct ManualBacks {
+    /// Put the backs in reverse order: last sheet's back first.
+    pub reverse: bool,
+    /// Turn the backs upside down (180°).
+    pub rotate: bool,
+}
+
+impl Default for ManualBacks {
+    fn default() -> Self {
+        Self { reverse: false, rotate: true }
+    }
+}
+
+impl ManualBacks {
+    /// The order the backs of a run of `sheets` sheets are printed in, as
+    /// 0-based sheet numbers.
+    pub fn sheet_order(self, sheets: usize) -> Vec<usize> {
+        if self.reverse { (0..sheets).rev().collect() } else { (0..sheets).collect() }
+    }
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 #[cfg_attr(feature = "serde", derive(serde::Deserialize), serde(rename_all = "camelCase", default))]
 pub struct ImpositionOptions {
@@ -58,12 +114,43 @@ pub struct ImpositionOptions {
     pub sheets_per_signature: usize,
     /// Put blank padding before the last page, so the back cover stays last.
     pub keep_last_page_last: bool,
+    /// How an automatic duplex printer turns the paper. Not used when printing
+    /// one side at a time: [`ManualBacks`] covers that.
     pub flip: DuplexFlip,
+    pub printing: Printing,
+    /// Only used when printing one side at a time.
+    pub backs: ManualBacks,
 }
 
 impl Default for ImpositionOptions {
     fn default() -> Self {
-        Self { sheets_per_signature: 4, keep_last_page_last: true, flip: DuplexFlip::ShortEdge }
+        Self {
+            sheets_per_signature: 4,
+            keep_last_page_last: true,
+            flip: DuplexFlip::ShortEdge,
+            printing: Printing::BothSides,
+            backs: ManualBacks::default(),
+        }
+    }
+}
+
+impl ImpositionOptions {
+    pub fn one_side_at_a_time(&self) -> bool {
+        self.printing == Printing::OneSideAtATime
+    }
+
+    /// Whether the backs are drawn upside down.
+    pub fn rotate_backs(&self) -> bool {
+        match self.printing {
+            Printing::BothSides => self.flip.rotate_backs(),
+            Printing::OneSideAtATime => self.backs.rotate,
+        }
+    }
+
+    /// Whether the backs are printed last sheet first (only ever when printing
+    /// one side at a time).
+    pub fn reverse_backs(&self) -> bool {
+        self.one_side_at_a_time() && self.backs.reverse
     }
 }
 
@@ -73,6 +160,10 @@ pub struct Plan {
     pub page_count: usize,
     pub blanks: usize,
     pub rotate_backs: bool,
+    /// Fronts and backs are printed as separate runs, turning the stack by hand.
+    pub one_side_at_a_time: bool,
+    /// The backs run starts with the last sheet.
+    pub reverse_backs: bool,
     pub signatures: Vec<Signature>,
 }
 
@@ -108,7 +199,14 @@ pub fn plan(page_count: usize, opts: ImpositionOptions) -> Plan {
         })
         .collect();
 
-    Plan { page_count, blanks, rotate_backs: opts.flip.rotate_backs(), signatures }
+    Plan {
+        page_count,
+        blanks,
+        rotate_backs: opts.rotate_backs(),
+        one_side_at_a_time: opts.one_side_at_a_time(),
+        reverse_backs: opts.reverse_backs(),
+        signatures,
+    }
 }
 
 #[cfg(test)]
@@ -189,5 +287,51 @@ mod tests {
         assert!(!plan(8, opts(2)).rotate_backs);
         let p = plan(8, ImpositionOptions { flip: DuplexFlip::LongEdge, ..opts(2) });
         assert!(p.rotate_backs);
+    }
+
+    fn manual(reverse: bool, rotate: bool) -> ImpositionOptions {
+        ImpositionOptions { printing: Printing::OneSideAtATime, backs: ManualBacks { reverse, rotate }, ..opts(2) }
+    }
+
+    #[test]
+    fn both_sides_is_the_default() {
+        let p = plan(8, opts(2));
+        assert!(!p.one_side_at_a_time);
+        assert!(!p.reverse_backs);
+    }
+
+    #[test]
+    fn one_side_at_a_time_uses_its_own_back_settings() {
+        for flip in [DuplexFlip::ShortEdge, DuplexFlip::LongEdge] {
+            for (reverse, rotate) in [(false, false), (false, true), (true, false), (true, true)] {
+                let p = plan(8, ImpositionOptions { flip, ..manual(reverse, rotate) });
+                assert!(p.one_side_at_a_time);
+                assert_eq!((p.reverse_backs, p.rotate_backs), (reverse, rotate), "{flip:?}");
+            }
+        }
+    }
+
+    #[test]
+    fn back_settings_are_ignored_when_the_printer_turns_the_paper() {
+        let p = plan(8, ImpositionOptions { printing: Printing::BothSides, ..manual(true, true) });
+        assert!(!p.reverse_backs);
+        assert!(!p.rotate_backs, "short-edge flip");
+    }
+
+    #[test]
+    fn default_backs_suit_a_face_up_rear_tray_printer() {
+        assert_eq!(ManualBacks::default(), ManualBacks { reverse: false, rotate: true });
+    }
+
+    #[test]
+    fn backs_can_run_last_sheet_first() {
+        assert_eq!(ManualBacks { reverse: false, rotate: false }.sheet_order(3), vec![0, 1, 2]);
+        assert_eq!(ManualBacks { reverse: true, rotate: false }.sheet_order(3), vec![2, 1, 0]);
+        assert!(ManualBacks::default().sheet_order(0).is_empty());
+    }
+
+    #[test]
+    fn manual_printing_does_not_change_the_sheets() {
+        assert_eq!(plan(30, manual(true, true)).signatures, plan(30, opts(2)).signatures);
     }
 }
