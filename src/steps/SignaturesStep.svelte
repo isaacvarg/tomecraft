@@ -1,6 +1,7 @@
 <script lang="ts">
   import Panel from "../lib/Panel.svelte";
   import Doodle from "../lib/Doodle.svelte";
+  import TestSheet from "../lib/TestSheet.svelte";
   import { planSignatures, slotLabel, type Plan } from "../lib/core";
   import { session, settings } from "../lib/session.svelte";
 
@@ -59,6 +60,10 @@
       </div>
     </div>
 
+    {#if settings.oneSideAtATime}
+      <TestSheet />
+    {/if}
+
     <span class="section">sheets in this signature</span>
     <div class="row">
       {#each sig.sheets as sh, k}
@@ -106,12 +111,47 @@
   </div>
 
   <div class="field">
-    duplex flip
+    your printer
     <div class="row">
-      <button class="chip" aria-pressed={settings.flip === "shortEdge"} onclick={() => (settings.flip = "shortEdge")}>short edge</button>
-      <button class="chip" aria-pressed={settings.flip === "longEdge"} onclick={() => (settings.flip = "longEdge")}>long edge</button>
+      <button class="chip" aria-pressed={settings.printing === "bothSides"} onclick={() => (settings.printing = "bothSides")}>
+        prints both sides
+      </button>
+      <button
+        class="chip"
+        aria-pressed={settings.printing === "oneSideAtATime"}
+        onclick={() => (settings.printing = "oneSideAtATime")}
+      >
+        one side at a time
+      </button>
     </div>
   </div>
+
+  {#if settings.oneSideAtATime}
+    <div class="field">
+      backs
+      <label class="check">
+        <input type="checkbox" bind:checked={settings.reverseBacks} />
+        reverse the order of the backs
+      </label>
+      <label class="check">
+        <input type="checkbox" bind:checked={settings.rotateBacks} />
+        turn the backs upside down
+      </label>
+    </div>
+    <div class="note">
+      You print every front, turn the stack over by hand and print every back, so each signature gets a fronts PDF and
+      a backs PDF. The starting settings suit printers that take paper at the back and put pages out face up, like
+      many inkjets. The test sheet finds the right ones for yours.
+    </div>
+  {:else}
+    <div class="field">
+      duplex flip
+      <div class="row">
+        <button class="chip" aria-pressed={settings.flip === "shortEdge"} onclick={() => (settings.flip = "shortEdge")}>short edge</button>
+        <button class="chip" aria-pressed={settings.flip === "longEdge"} onclick={() => (settings.flip = "longEdge")}>long edge</button>
+      </div>
+    </div>
+  {/if}
 
   <label class="check">
     <input type="checkbox" bind:checked={settings.keepLastPageLast} />

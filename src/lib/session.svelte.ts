@@ -8,6 +8,7 @@ import {
   type ImpositionOptions,
   type PageChoice,
   type PaperChoice,
+  type Printing,
 } from "./core";
 
 /** A PDF page as it appears in the finished book. */
@@ -21,10 +22,31 @@ export type PageEntry = {
   pageCount: 1 | 2;
 };
 
+// The printer settings belong to the printer, not the book (and the back
+// settings may have taken a test print to find), so they're remembered.
+const PRINTER_KEY = "tomecraft.printer";
+type SavedPrinter = { printing: Printing; reverseBacks: boolean; rotateBacks: boolean };
+
+function loadPrinter(): Partial<SavedPrinter> {
+  try {
+    return JSON.parse(localStorage.getItem(PRINTER_KEY) ?? "{}") ?? {};
+  } catch {
+    return {};
+  }
+}
+
 /** How the book gets folded and printed. Shared by the Signatures and Export steps. */
 class Settings {
   sheets = $state(4);
   flip = $state<DuplexFlip>("shortEdge");
+  /** Does the printer print both sides itself, or one side at a time with the stack turned by hand? */
+  printing = $state<Printing>("bothSides");
+  // Defaults suit a printer that feeds from a rear tray and stacks face up,
+  // like the Canon PIXMA G620 (see ManualBacks in crates/core/src/imposition.rs).
+  /** One side at a time: print the backs last sheet first. */
+  reverseBacks = $state(false);
+  /** One side at a time: print the backs upside down. */
+  rotateBacks = $state(true);
   keepLastPageLast = $state(true);
   paper = $state<PaperChoice>("letter");
   actualSize = $state(false);
@@ -38,10 +60,36 @@ class Settings {
     sheetsPerSignature: this.sheets,
     keepLastPageLast: this.keepLastPageLast,
     flip: this.flip,
+    printing: this.printing,
+    backs: { reverse: this.reverseBacks, rotate: this.rotateBacks },
   });
+
+  oneSideAtATime = $derived(this.printing === "oneSideAtATime");
+
+  constructor() {
+    const saved = loadPrinter();
+    if (saved.printing === "bothSides" || saved.printing === "oneSideAtATime") this.printing = saved.printing;
+    if (typeof saved.reverseBacks === "boolean") this.reverseBacks = saved.reverseBacks;
+    if (typeof saved.rotateBacks === "boolean") this.rotateBacks = saved.rotateBacks;
+  }
 }
 
 export const settings = new Settings();
+
+$effect.root(() => {
+  $effect(() => {
+    const saved: SavedPrinter = {
+      printing: settings.printing,
+      reverseBacks: settings.reverseBacks,
+      rotateBacks: settings.rotateBacks,
+    };
+    try {
+      localStorage.setItem(PRINTER_KEY, JSON.stringify(saved));
+    } catch {
+      // Storage can be unavailable; the settings still work for this session.
+    }
+  });
+});
 
 class Session {
   book = $state<Book | null>(null);

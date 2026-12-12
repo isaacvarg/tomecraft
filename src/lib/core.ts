@@ -10,13 +10,23 @@ export type Plan = {
   pageCount: number;
   blanks: number;
   rotateBacks: boolean;
+  /** Fronts and backs are printed as separate runs, turning the stack by hand. */
+  oneSideAtATime: boolean;
+  /** The backs run starts with the last sheet. */
+  reverseBacks: boolean;
   signatures: Signature[];
 };
 export type DuplexFlip = "shortEdge" | "longEdge";
+/** Whether the printer turns the paper itself, or the stack is turned by hand between runs. */
+export type Printing = "bothSides" | "oneSideAtATime";
+/** How the backs are prepared when printing one side at a time (see ManualBacks in crates/core). */
+export type ManualBacks = { reverse: boolean; rotate: boolean };
 export type ImpositionOptions = {
   sheetsPerSignature: number;
   keepLastPageLast: boolean;
   flip: DuplexFlip;
+  printing: Printing;
+  backs: ManualBacks;
 };
 
 export type PdfPage = { width: number; height: number; spread: boolean };
@@ -74,7 +84,8 @@ export type ExportRequest = {
   creepMm: number;
   foldMarks: boolean;
   collationMarks: boolean;
-  /** Write one PDF per signature, named after `output` (book-sig01.pdf, …). */
+  /** Write one PDF per signature, named after `output` (book-sig01.pdf, …).
+   * Printing one side at a time always writes book-sig01-1-fronts.pdf, book-sig01-2-backs.pdf, … */
   perSignature: boolean;
 };
 export type ExportResult = {
@@ -93,6 +104,11 @@ export function exportBook(request: ExportRequest): Promise<ExportResult> {
   return invoke<ExportResult>("export_book", { request });
 }
 
+/** Write the two-sheet test print as a fronts and a backs file named after `output`. Resolves to both paths. */
+export function writeTestSheet(output: string, paper: PaperChoice, backs: ManualBacks): Promise<string[]> {
+  return invoke<string[]>("write_test_sheet", { output, paper, backs });
+}
+
 /** Ask where to save a PDF. Resolves to null if cancelled. */
 export async function chooseSavePath(defaultPath: string, title?: string): Promise<string | null> {
   const path = await save({ defaultPath, title, filters: [{ name: "PDF", extensions: ["pdf"] }] });
@@ -103,3 +119,18 @@ export async function chooseSavePath(defaultPath: string, title?: string): Promi
 export const showInFolder = (path: string) => revealItemInDir(path);
 
 export const slotLabel = (s: Slot) => (s.kind === "page" ? String(s.page) : "—");
+
+export const fileName = (path: string) => path.split(/[\\/]/).pop() ?? path;
+
+/** How to turn the stack over between the fronts and the backs, for the current settings. */
+export function turnStack(backs: ManualBacks): { short: string; full: string } {
+  return backs.rotate
+    ? {
+        short: "turn it over, same edge in first",
+        full: "Turn the stack over and put it back in the tray with the edge that came out of the printer first going in first again.",
+      }
+    : {
+        short: "turn it end over end, other edge in first",
+        full: "Turn the stack over end to end and put it back in the tray, so the edge that came out of the printer first now goes in last.",
+      };
+}

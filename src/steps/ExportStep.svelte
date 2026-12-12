@@ -3,8 +3,10 @@
   import {
     chooseSavePath,
     exportBook,
+    fileName,
     planSignatures,
     showInFolder,
+    turnStack,
     type ExportResult,
     type PaperChoice,
     type Plan,
@@ -55,7 +57,11 @@
     // Per signature, the chosen name is the stem: book-booklet.pdf → book-booklet-sig01.pdf, …
     const output = await chooseSavePath(
       defaultOutput(book.path),
-      settings.perSignature ? "Name the signature PDFs (each gets -sig01, -sig02, … added)" : undefined,
+      settings.oneSideAtATime
+        ? "Name the PDFs (each gets -sig01-1-fronts, -sig01-2-backs, … added)"
+        : settings.perSignature
+          ? "Name the signature PDFs (each gets -sig01, -sig02, … added)"
+          : undefined,
     );
     if (!output) return;
     if (output === book.path) {
@@ -84,7 +90,21 @@
     }
   }
 
-  const fileName = (path: string) => path.split(/[\\/]/).pop() ?? path;
+  const turn = $derived(turnStack(settings.imposition.backs));
+  /** What the backs files look like on screen, and why. */
+  const backsNote = $derived(
+    settings.reverseBacks && settings.rotateBacks
+      ? "The backs files start with the last sheet and look upside down on screen. That's on purpose: it's what makes them land right."
+      : settings.reverseBacks
+        ? "The backs files start with the last sheet. That's on purpose: it's what makes them land right."
+        : settings.rotateBacks
+          ? "The backs files look upside down on screen. That's on purpose: it's what makes them land right."
+          : "",
+  );
+  /** sig01, sig02, …, padded like the file names. */
+  const sigName = (g: number, count: number) => `sig${String(g + 1).padStart(Math.max(2, String(count).length), "0")}`;
+  /** The fronts and backs file of signature `g`, once saved. */
+  const runFiles = (g: number) => (result && result.files.length === 2 * (plan?.signatures.length ?? 0) ? [result.files[2 * g], result.files[2 * g + 1]] : null);
 </script>
 
 <Panel tag="main" class="canvas">
@@ -102,6 +122,36 @@
       </div>
     {/if}
 
+    {#if settings.oneSideAtATime && plan}
+      <span class="section">printing one side at a time</span>
+      <ul class="checklist">
+        <li>Print at 100% / actual size, with no "fit to page", and one-sided.</li>
+        <li>
+          Between the fronts and the backs, take the stack out without changing its order. {turn.full} If the backs
+          come out wrong, print the test sheet on the Signatures screen.
+        </li>
+        {#if backsNote}
+          <li>{backsNote}</li>
+        {/if}
+        {#if settings.collationMarks}
+          <li>Stack the folded signatures: the black marks on the spines should form a diagonal.</li>
+        {/if}
+      </ul>
+
+      <span class="section">step by step</span>
+      <ol class="checklist sigs">
+        {#each plan.signatures as sig, g}
+          {@const name = sigName(g, plan.signatures.length)}
+          {@const files = runFiles(g)}
+          <li>
+            Print <b>{files ? fileName(files[0]) : `${name} fronts`}</b> ({sig.sheets.length} sheet{sig.sheets.length === 1 ? "" : "s"})
+            → take the stack out without reordering, {turn.short}
+            → print <b>{files ? fileName(files[1]) : `${name} backs`}</b>
+            → fold the sheets in half together, the first sheet on the outside.
+          </li>
+        {/each}
+      </ol>
+    {:else}
     <span class="section">before you print</span>
     <ol class="checklist">
       <li>Print double-sided, flipping on the <b>{settings.flip === "shortEdge" ? "short" : "long"} edge</b>.</li>
@@ -114,10 +164,17 @@
         <li>Stack the folded signatures: the black marks on the spines should form a diagonal.</li>
       {/if}
     </ol>
+    {/if}
 
     <div class="row">
       <button class="pill primary big" onclick={save} disabled={saving}>
-        {saving ? "making booklet…" : settings.perSignature ? "save signature pdfs" : "save booklet pdf"}
+        {saving
+          ? "making booklet…"
+          : settings.oneSideAtATime
+            ? "save fronts & backs pdfs"
+            : settings.perSignature
+              ? "save signature pdfs"
+              : "save booklet pdf"}
       </button>
     </div>
 
@@ -127,7 +184,13 @@
     {#if result}
       <div class="done">
         <span class="hand done-title">booklet saved ✦</span>
-        {#if result.files.length > 1}
+        {#if settings.oneSideAtATime}
+          <span>
+            <b>{result.files.length} files</b>, {fileName(result.files[0])} to {fileName(result.files[result.files.length - 1])}:
+            a fronts and a backs file for each signature, {result.outputPages} pdf pages in all ({result.sheets} sheets).
+            Follow the steps above.
+          </span>
+        {:else if result.files.length > 1}
           <span>
             <b>{result.files.length} files</b>, {fileName(result.files[0])} to {fileName(result.files[result.files.length - 1])}:
             one per signature, {result.outputPages} pdf pages in all ({result.sheets} sheets, printed both sides).
@@ -185,10 +248,17 @@
     <input type="checkbox" bind:checked={settings.collationMarks} />
     collation marks on the spine
   </label>
-  <label class="check">
-    <input type="checkbox" bind:checked={settings.perSignature} />
-    one pdf per signature
-  </label>
+  {#if settings.oneSideAtATime}
+    <label class="check">
+      <input type="checkbox" checked disabled />
+      fronts &amp; backs pdfs per signature
+    </label>
+  {:else}
+    <label class="check">
+      <input type="checkbox" bind:checked={settings.perSignature} />
+      one pdf per signature
+    </label>
+  {/if}
 
   <div class="note">
     Creep makes up for paper thickness: inner sheets of a signature stick out once folded. About the paper's
@@ -200,6 +270,7 @@
   .tiles { display: grid; grid-template-columns: repeat(auto-fill, minmax(130px, 1fr)); gap: 12px; }
   .tile { display: flex; flex-direction: column; gap: 4px; padding: 14px; border-radius: 16px; background: var(--chip); font-size: 13px; }
   .n { font-size: 42px; }
+  .sigs { gap: 10px; }
   .checklist { margin: 0; padding-left: 22px; display: flex; flex-direction: column; gap: 8px; font-size: 15px; line-height: 1.45; }
   .big { font-size: 24px; min-height: 52px; padding: 0 26px; }
   .big:disabled { cursor: progress; opacity: 0.8; }
