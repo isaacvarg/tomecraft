@@ -1,0 +1,93 @@
+/* Tomecraft theme: lavender + plum + pink, cream "sticker" panels.
+   Every colour is a variable so dark mode is just a second set. */
+:root {
+  --bg: #c3b2e2;
+  --blob-1: #a991d6;
+  --blob-2: #dcd0f1;
+  --panel: #fbf7fd;
+  --ink: #2e1f3d;
+  --soft: #5b4775;
+  --line: #2e1f3d;
+  --pink: #e98bb7;
+  --pink-soft: #f6cfe1;
+  --chip: #eee5f8;
+  --paper: #ffffff;
+  --paper-ink: #2e1f3d;
+  --shadow: #8a72b8;
+  --selected: #f6d7e6;
+
+  --hand: "Gaegu", cursive;
+  --body: "Nunito", system-ui, sans-serif;
+  --radius: 22px;
+
+  color-scheme: light;
+}
+
+:root[data-theme="dark"] {
+  --bg: #2a1f3a;
+  --blob-1: #3d2c56;
+  --blob-2: #4a386a;
+  --panel: #372a4c;
+  --ink: #f3ecfb;
+  --soft: #cdbde6;
+  --line: #e9dff7;
+  --pink: #f29ac2;
+  --pink-soft: #f6cfe1;
+  --chip: #47385f;
+  --paper: #f4eefa;
+  --shadow: #17101f;
+  --selected: #5a4778;
+
+  color-scheme: dark;
+}
+
+* { box-sizing: border-box; }
+
+html, body {
+  margin: 0;
+  min-height: 100%;
+  background: var(--bg);
+  color: var(--ink);
+  font-family: var(--body);
+  font-weight: 500;
+}
+
+button, input { font: inherit; color: inherit; }
+button { cursor: pointer; }
+input[type="range"], input[type="checkbox"] { accent-color: var(--pink); }
+
+.hand { font-family: var(--hand); font-weight: 700; line-height: 1; }
+
+/* Pill buttons and chips */
+.pill {
+  min-height: 44px;
+  padding: 0 18px;
+  border-radius: 999px;
+  border: 2px solid var(--line);
+  background: var(--chip);
+  font-family: var(--hand);
+  font-size: 20px;
+  font-weight: 700;
+}
+.pill.primary {
+  background: var(--pink);
+  color: #2e1f3d;
+  box-shadow: 0 4px 0 var(--shadow);
+}
+.chip {
+  min-height: 40px;
+  padding: 0 14px;
+  border-radius: 999px;
+  border: 2px solid var(--line);
+  background: var(--panel);
+  font-size: 13px;
+  font-weight: 700;
+}
+.chip[aria-pressed="true"] { background: var(--pink); color: #2e1f3d; }
+
+:focus-visible { outline: 3px solid var(--pink); outline-offset: 2px; }
+
+@media (prefers-reduced-motion: no-preference) {
+  .pill, .chip { transition: transform 120ms ease; }
+  .pill:active, .chip:active { transform: translateY(2px); }
+}

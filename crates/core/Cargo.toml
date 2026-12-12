@@ -1,0 +1,12 @@
+[package]
+name = "tomecraft-core"
+description = "PDF page layout and signature imposition for bookbinding"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+serde = { version = "1", features = ["derive"], optional = true }
+
+[features]
+serde = ["dep:serde"]
