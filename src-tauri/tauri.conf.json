@@ -31,6 +31,20 @@
       "icons/128x128.png",
       "icons/128x128@2x.png",
       "icons/icon.png"
-    ]
+    ],
+    "linux": {
+      "appimage": {
+        "files": {
+          "/usr/lib/tomecraft/libpdfium.so": "pdfium/libpdfium.so",
+          "/usr/share/doc/tomecraft/pdfium-LICENSE": "pdfium/LICENSE"
+        }
+      },
+      "deb": {
+        "files": {
+          "/usr/lib/tomecraft/libpdfium.so": "pdfium/libpdfium.so",
+          "/usr/share/doc/tomecraft/pdfium-LICENSE": "pdfium/LICENSE"
+        }
+      }
+    }
   }
 }

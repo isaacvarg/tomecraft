@@ -56,8 +56,8 @@ pub struct Renderer {
 impl Renderer {
     /// Load pdfium and start the worker thread.
     ///
-    /// The library is looked for in `$PDFIUM_DYNAMIC_LIB_PATH`, then next to
-    /// the running executable, then in the system library path.
+    /// See [`library_dirs`] for where the library is looked for; the system
+    /// library path is tried last.
     pub fn start() -> Result<Self> {
         let (jobs, inbox) = mpsc::channel::<Job>();
         let (ready_tx, ready_rx) = mpsc::channel::<Result<()>>();
@@ -135,13 +135,10 @@ impl Renderer {
 }
 
 fn bind() -> Result<Pdfium> {
-    let mut dirs: Vec<PathBuf> = Vec::new();
-    if let Some(dir) = std::env::var_os("PDFIUM_DYNAMIC_LIB_PATH") {
-        dirs.push(dir.into());
-    }
-    if let Some(dir) = std::env::current_exe().ok().and_then(|p| p.parent().map(Path::to_path_buf)) {
-        dirs.push(dir);
-    }
+    let dirs = library_dirs(
+        std::env::var_os("PDFIUM_DYNAMIC_LIB_PATH").map(PathBuf::from),
+        std::env::current_exe().ok().as_deref(),
+    );
     let attempts = dirs
         .iter()
         .map(|d| Pdfium::bind_to_library(Pdfium::pdfium_platform_library_name_at_path(d)))
@@ -159,6 +156,21 @@ fn bind() -> Result<Pdfium> {
     Err(RenderError(format!("couldn't load the pdfium library: {last_err:?}")))
 }
 
+/// Folder, relative to the executable's folder, where the AppImage and the
+/// .deb install libpdfium (`/usr/bin/tomecraft-app` → `/usr/lib/tomecraft`).
+const BUNDLED_LIB_DIR: &str = "../lib/tomecraft";
+
+/// Folders to look for libpdfium in, in order: `$PDFIUM_DYNAMIC_LIB_PATH`,
+/// the executable's folder, then the bundled library folder next to it.
+fn library_dirs(env_dir: Option<PathBuf>, exe: Option<&Path>) -> Vec<PathBuf> {
+    let mut dirs: Vec<PathBuf> = env_dir.into_iter().collect();
+    if let Some(exe_dir) = exe.and_then(Path::parent) {
+        dirs.push(exe_dir.to_path_buf());
+        dirs.push(exe_dir.join(BUNDLED_LIB_DIR));
+    }
+    dirs
+}
+
 fn render_jpeg(doc: &PdfDocument, page: usize, height: u32) -> Result<Vec<u8>> {
     let index = PdfPageIndex::try_from(page).map_err(|_| RenderError(format!("no page {page}")))?;
     let page = doc.pages().get(index)?;
@@ -171,4 +183,28 @@ fn render_jpeg(doc: &PdfDocument, page: usize, height: u32) -> Result<Vec<u8>> {
         .write_to(&mut out, image::ImageFormat::Jpeg)
         .map_err(|e| RenderError(format!("couldn't encode thumbnail: {e}")))?;
     Ok(out.into_inner())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn env_var_comes_first_then_exe_dir_then_bundled_dir() {
+        let dirs = library_dirs(Some("/opt/pdfium".into()), Some(Path::new("/app/usr/bin/tomecraft-app")));
+        assert_eq!(
+            dirs,
+            [
+                PathBuf::from("/opt/pdfium"),
+                PathBuf::from("/app/usr/bin"),
+                PathBuf::from("/app/usr/bin/../lib/tomecraft"),
+            ]
+        );
+    }
+
+    #[test]
+    fn works_without_env_var_or_exe() {
+        assert_eq!(library_dirs(None, Some(Path::new("/usr/bin/tomecraft-app"))).len(), 2);
+        assert!(library_dirs(None, None).is_empty());
+    }
 }
