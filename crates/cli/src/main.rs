@@ -56,6 +56,14 @@ enum Command {
         /// PDF page numbers (1-based) of spreads to keep whole, e.g. 3,7.
         #[arg(long, value_delimiter = ',')]
         keep_whole: Vec<usize>,
+        /// Cut a PDF page somewhere other than the middle: PAGE:FRACTION of its
+        /// width, e.g. 3:0.48. Repeat or comma-separate for several pages.
+        #[arg(long, value_delimiter = ',', value_parser = parse_split_at, value_name = "PAGE:FRACTION")]
+        split_at: Vec<(usize, f32)>,
+        /// Book order as PDF page numbers (1-based), listing every page once,
+        /// e.g. 1,3,2,4. Defaults to the PDF's own order.
+        #[arg(long, value_delimiter = ',')]
+        order: Vec<usize>,
         /// Put padding at the very end instead of before the back cover.
         #[arg(long)]
         pad_at_end: bool,
@@ -93,6 +101,43 @@ fn flip_of(f: Flip) -> DuplexFlip {
         Flip::Short => DuplexFlip::ShortEdge,
         Flip::Long => DuplexFlip::LongEdge,
     }
+}
+
+fn parse_split_at(s: &str) -> Result<(usize, f32), String> {
+    let (page, at) = s.split_once(':').ok_or("expected PAGE:FRACTION, e.g. 3:0.48")?;
+    let page: usize = page.trim().parse().map_err(|_| format!("{page:?} isn't a page number"))?;
+    let at: f32 = at.trim().parse().map_err(|_| format!("{at:?} isn't a number"))?;
+    if page == 0 {
+        return Err("page numbers start at 1".into());
+    }
+    if !(layout::MIN_SPLIT..=layout::MAX_SPLIT).contains(&at) {
+        return Err(format!("the cut must be between {} and {} of the width", layout::MIN_SPLIT, layout::MAX_SPLIT));
+    }
+    Ok((page, at))
+}
+
+/// The page layout for `export`: detected spreads, adjusted by the options.
+fn choose_pages(
+    sizes: &[layout::PdfPageSize],
+    keep_whole: &[usize],
+    split_at: &[(usize, f32)],
+    order: &[usize],
+) -> Result<Vec<layout::PageChoice>, String> {
+    let mut choices = layout::default_choices(sizes);
+    let index =
+        |n: usize| n.checked_sub(1).filter(|&i| i < sizes.len()).ok_or_else(|| format!("the PDF has no page {n}"));
+    for &n in keep_whole {
+        choices[index(n)?].split = None;
+    }
+    for &(n, at) in split_at {
+        choices[index(n)?].split = Some(at);
+    }
+    if order.is_empty() {
+        return Ok(choices);
+    }
+    let ordered = order.iter().map(|&n| index(n).map(|i| choices[i])).collect::<Result<Vec<_>, _>>()?;
+    layout::check_choices(&ordered, choices.len()).map_err(|e| format!("--order: {e}"))?;
+    Ok(ordered)
 }
 
 fn main() -> ExitCode {
@@ -138,6 +183,8 @@ fn main() -> ExitCode {
             actual_size,
             creep,
             keep_whole,
+            split_at,
+            order,
             pad_at_end,
             no_fold_marks,
             no_collation_marks,
@@ -149,12 +196,13 @@ fn main() -> ExitCode {
                     return ExitCode::FAILURE;
                 }
             };
-            let mut splits = layout::detect_splits(&sizes);
-            for n in keep_whole {
-                if let Some(s) = n.checked_sub(1).and_then(|i| splits.get_mut(i)) {
-                    *s = false;
+            let pages = match choose_pages(&sizes, &keep_whole, &split_at, &order) {
+                Ok(p) => p,
+                Err(e) => {
+                    eprintln!("tomecraft: {e}");
+                    return ExitCode::FAILURE;
                 }
-            }
+            };
             let opts = ExportOptions {
                 imposition: ImpositionOptions {
                     sheets_per_signature: sheets,
@@ -173,7 +221,7 @@ fn main() -> ExitCode {
                 fold_marks: !no_fold_marks,
                 collation_marks: !no_collation_marks,
             };
-            match tomecraft_export::export(&input, Some(&splits), &opts, &output) {
+            match tomecraft_export::export(&input, Some(&pages), &opts, &output) {
                 Ok(s) => println!(
                     "wrote {}: {} book pages, {} signatures, {} sheets ({} pdf pages), {} blank",
                     output.display(),
@@ -191,4 +239,38 @@ fn main() -> ExitCode {
         }
     }
     ExitCode::SUCCESS
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use layout::{PageChoice, PdfPageSize};
+
+    const PORTRAIT: PdfPageSize = PdfPageSize { width: 396.0, height: 612.0 };
+    const SPREAD: PdfPageSize = PdfPageSize { width: 792.0, height: 612.0 };
+
+    #[test]
+    fn split_at_takes_a_page_and_a_fraction() {
+        assert_eq!(parse_split_at("3:0.48"), Ok((3, 0.48)));
+        assert!(parse_split_at("3").is_err());
+        assert!(parse_split_at("0:0.5").is_err());
+        assert!(parse_split_at("2:0.9").is_err());
+    }
+
+    #[test]
+    fn options_adjust_the_detected_layout() {
+        let sizes = [PORTRAIT, SPREAD, SPREAD, PORTRAIT];
+        let pages = choose_pages(&sizes, &[3], &[(2, 0.45)], &[1, 3, 2, 4]).unwrap();
+        assert_eq!(
+            pages,
+            vec![
+                PageChoice { pdf_page: 0, split: None },
+                PageChoice { pdf_page: 2, split: None },
+                PageChoice { pdf_page: 1, split: Some(0.45) },
+                PageChoice { pdf_page: 3, split: None },
+            ]
+        );
+        assert!(choose_pages(&sizes, &[], &[], &[1, 2, 3]).unwrap_err().contains("3 pages"));
+        assert!(choose_pages(&sizes, &[], &[], &[1, 2, 3, 9]).unwrap_err().contains("no page 9"));
+    }
 }

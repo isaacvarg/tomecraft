@@ -90,7 +90,7 @@ cargo tauri build
 - [x] Read PDFs and render thumbnails (pdfium-render)
 - [x] Import screen: file picker, drag-and-drop, open from the command line
 - [x] Pages screen: split or keep each spread
-- [ ] Pages screen: reorder, adjust split point
+- [x] Pages screen: reorder, adjust split point
 - [x] Write the imposed PDF (lopdf), with crop-based splitting, creep, fold and collation marks
 - [x] Export screen and `tomecraft export` command
 - [ ] One PDF per signature

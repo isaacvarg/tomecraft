@@ -1,6 +1,6 @@
 //! Needs the pdfium library: run inside `nix develop`.
 
-use tomecraft_core::layout::{Part, book_pages, detect_splits};
+use tomecraft_core::layout::{Part, book_pages, default_choices};
 use tomecraft_render::Renderer;
 
 const FIXTURE: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fixtures/spreads.pdf");
@@ -15,9 +15,9 @@ fn opens_a_pdf_with_covers_and_spreads() {
     assert_eq!(pdf.page_sizes[0].width.round(), 396.0);
     assert_eq!(pdf.page_sizes[1].width.round(), 792.0);
 
-    let pages = book_pages(&detect_splits(&pdf.page_sizes));
+    let pages = book_pages(&default_choices(&pdf.page_sizes));
     assert_eq!(pages.len(), 6);
-    assert_eq!(pages[1].part, Part::LeftHalf);
+    assert_eq!(pages[1].part, Part::Left(0.5));
 }
 
 #[test]

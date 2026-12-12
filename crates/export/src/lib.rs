@@ -14,7 +14,7 @@ use std::{collections::HashMap, fmt, path::Path};
 use lopdf::{Dictionary, Document, Object, ObjectId, Stream, dictionary};
 use tomecraft_core::{
     imposition::{self, ImpositionOptions, Side, Slot},
-    layout::{self, BookPage, Part, PdfPageSize},
+    layout::{self, BookPage, PageChoice, PdfPageSize},
 };
 
 mod geometry;
@@ -159,25 +159,22 @@ pub fn page_sizes(source: &Path) -> Result<Vec<PdfPageSize>> {
 
 /// Write the imposed PDF for `source` to `out`.
 ///
-/// `splits[i]` says whether source page `i` is cut into two book pages; `None`
-/// splits every page that looks like a two-page spread.
-pub fn export(source: &Path, splits: Option<&[bool]>, opts: &ExportOptions, out: &Path) -> Result<ExportSummary> {
+/// `layout` lists every source page once, in book order, each kept whole or
+/// cut at a chosen point (see [`layout::PageChoice`]). `None` keeps the PDF's
+/// order and cuts every page that looks like a two-page spread in the middle.
+pub fn export(source: &Path, layout: Option<&[PageChoice]>, opts: &ExportOptions, out: &Path) -> Result<ExportSummary> {
     let mut doc = load(source)?;
     let sources = source_pages(&doc)?;
     if sources.is_empty() {
         return Err(ExportError("the PDF has no pages".into()));
     }
 
-    let splits: Vec<bool> = match splits {
-        Some(s) if s.len() == sources.len() => s.to_vec(),
-        Some(s) => {
-            return Err(ExportError(format!(
-                "got split choices for {} pages but the PDF has {}",
-                s.len(),
-                sources.len()
-            )));
+    let choices: Vec<PageChoice> = match layout {
+        Some(l) => {
+            layout::check_choices(l, sources.len()).map_err(|e| ExportError(e.to_string()))?;
+            l.to_vec()
         }
-        None => layout::detect_splits(
+        None => layout::default_choices(
             &sources
                 .iter()
                 .map(|p| {
@@ -187,7 +184,7 @@ pub fn export(source: &Path, splits: Option<&[bool]>, opts: &ExportOptions, out:
                 .collect::<Vec<_>>(),
         ),
     };
-    let book = layout::book_pages(&splits);
+    let book = layout::book_pages(&choices);
     let plan = imposition::plan(book.len(), opts.imposition);
 
     let (sheet_w, sheet_h) = opts.paper.size();
@@ -306,13 +303,10 @@ fn draw_side(
         }
 
         let (dw, dh) = src.displayed_size();
-        let (rx, rw) = match bp.part {
-            Part::Whole => (0.0, dw),
-            Part::LeftHalf => (0.0, dw / 2.0),
-            Part::RightHalf => (dw / 2.0, dw / 2.0),
-        };
+        let (start, width) = bp.part.span();
+        let (rx, rw) = (start * dw, width * dw);
         let s = match scale {
-            PageScale::Fit => (slot.w / rw).min(slot.h / dh),
+            PageScale::Fit => (slot.w / (bp.part.fit_width() * dw)).min(slot.h / dh),
             PageScale::Actual => 1.0,
         };
         let placed = Rect {

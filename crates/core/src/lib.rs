@@ -1,8 +1,8 @@
 //! Tomecraft core: everything that turns a PDF into printable signatures,
 //! with no GUI attached.
 //!
-//! - [`layout`] decides which PDF pages are two-page spreads and how they map
-//!   to book pages.
+//! - [`layout`] decides which PDF pages are two-page spreads, where each is
+//!   cut, and in what order they become book pages.
 //! - [`imposition`] arranges book pages onto folded sheets (signatures).
 //!
 //! Both modules are pure and work on page numbers only; reading and writing

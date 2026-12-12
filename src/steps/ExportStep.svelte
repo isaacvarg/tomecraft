@@ -34,7 +34,7 @@
   // A result only describes the book and settings it was made with.
   $effect(() => {
     void session.book?.docId;
-    void session.splits;
+    void session.choices;
     void settings.imposition;
     void settings.paper;
     void settings.actualSize;
@@ -63,7 +63,7 @@
       result = await exportBook({
         source: book.path,
         output,
-        splits: session.splits,
+        pages: session.choices,
         imposition: settings.imposition,
         paper: settings.paper,
         actualSize: settings.actualSize,

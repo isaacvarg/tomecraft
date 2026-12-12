@@ -1,7 +1,10 @@
 use std::path::{Path, PathBuf};
 
 use lopdf::Document;
-use tomecraft_core::imposition::{DuplexFlip, ImpositionOptions};
+use tomecraft_core::{
+    imposition::{DuplexFlip, ImpositionOptions},
+    layout::PageChoice,
+};
 use tomecraft_export::{ExportOptions, Paper, export, page_sizes};
 
 // Portrait cover, two 2-page spreads, portrait back cover.
@@ -62,17 +65,78 @@ fn writes_front_and_back_of_every_sheet() {
     assert_eq!(back.matches("/P1 Do").count(), 2, "{back}");
 }
 
+fn page(pdf_page: usize, split: Option<f32>) -> PageChoice {
+    PageChoice { pdf_page, split }
+}
+
+/// The clipping rectangles drawn on an output page, in order: `[x, y, w, h]`.
+fn clips(content: &str) -> Vec<[f32; 4]> {
+    content
+        .lines()
+        .filter_map(|l| {
+            let rect = l.strip_prefix("q ")?.split_once(" re W n")?.0;
+            let nums: Vec<f32> = rect.split(' ').map(|n| n.parse().unwrap()).collect();
+            nums.try_into().ok()
+        })
+        .collect()
+}
+
 #[test]
-fn split_choices_must_match_the_pdf() {
-    let err = export(Path::new(FIXTURE), Some(&[true, false]), &opts(1), &out("bad.pdf")).unwrap_err();
+fn the_layout_must_match_the_pdf() {
+    let err = export(Path::new(FIXTURE), Some(&[page(0, None), page(1, None)]), &opts(1), &out("bad.pdf")).unwrap_err();
     assert!(err.0.contains("2 pages"), "{err}");
+    let twice = [page(0, None), page(1, None), page(1, None), page(3, None)];
+    let err = export(Path::new(FIXTURE), Some(&twice), &opts(1), &out("bad.pdf")).unwrap_err();
+    assert!(err.0.contains("more than once"), "{err}");
 }
 
 #[test]
 fn keeping_spreads_whole_gives_fewer_pages() {
-    let s = export(Path::new(FIXTURE), Some(&[false; 4]), &opts(1), &out("whole.pdf")).unwrap();
+    let whole: Vec<_> = (0..4).map(|i| page(i, None)).collect();
+    let s = export(Path::new(FIXTURE), Some(&whole), &opts(1), &out("whole.pdf")).unwrap();
     assert_eq!(s.book_pages, 4);
     assert_eq!(s.sheets, 1);
+}
+
+#[test]
+fn pages_are_written_in_the_chosen_order() {
+    // Back cover first, then the cover, then the spreads kept whole:
+    // book pages 1..4 are pdf pages 3, 0, 1, 2. One sheet: front 4 | 1, back 2 | 3.
+    let order = [page(3, None), page(0, None), page(1, None), page(2, None)];
+    let path = out("reordered.pdf");
+    export(Path::new(FIXTURE), Some(&order), &opts(1), &path).unwrap();
+    let doc = Document::load(&path).unwrap();
+    let front = content_of(&doc, 1);
+    let (p2, p3) = (front.find("/P2 Do").unwrap(), front.find("/P3 Do").unwrap());
+    assert!(p2 < p3, "book page 4 (pdf 2) on the left, page 1 (pdf 3) on the right: {front}");
+    let back = content_of(&doc, 2);
+    let (p0, p1) = (back.find("/P0 Do").unwrap(), back.find("/P1 Do").unwrap());
+    assert!(p0 < p1, "book page 2 (pdf 0) on the left, page 3 (pdf 1) on the right: {back}");
+}
+
+#[test]
+fn an_off_centre_cut_crops_each_half_at_that_point() {
+    // Only the first spread is split, at 40% of its width; the rest stay whole.
+    // Its halves are book pages 2 and 3: find them as the two draws of /P1.
+    let layout = [page(0, None), page(1, Some(0.4)), page(2, None), page(3, None)];
+    let path = out("off-centre.pdf");
+    let s = export(Path::new(FIXTURE), Some(&layout), &opts(2), &path).unwrap();
+    assert_eq!(s.book_pages, 5);
+    let doc = Document::load(&path).unwrap();
+    let halves: Vec<[f32; 4]> = (1..=s.output_pages as u32)
+        .flat_map(|n| {
+            let c = content_of(&doc, n);
+            c.lines().filter(|l| l.contains("/P1 Do")).flat_map(clips).collect::<Vec<_>>()
+        })
+        .collect();
+    assert_eq!(halves.len(), 2, "both halves of the spread are drawn");
+    // Letter sheet: each half-slot is 396 x 612. The spread is 792 x 612, so
+    // fitting by its wider half (60% = 475.2 pt) gives a scale of 396/475.2.
+    let scale = 396.0 / (0.6 * 792.0);
+    let mut widths: Vec<f32> = halves.iter().map(|c| c[2]).collect();
+    widths.sort_by(f32::total_cmp);
+    assert!((widths[0] - 0.4 * 792.0 * scale).abs() < 0.01, "{widths:?}");
+    assert!((widths[1] - 0.6 * 792.0 * scale).abs() < 0.01, "{widths:?}");
 }
 
 #[test]

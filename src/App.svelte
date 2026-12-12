@@ -13,7 +13,7 @@
   type Step = "import" | "pages" | "signatures" | "export";
   const steps: { id: Step; label: string; hint: string; icon: DoodleName }[] = [
     { id: "import", label: "import", hint: "pdf in", icon: "import" },
-    { id: "pages", label: "pages", hint: "split spreads", icon: "scissors" },
+    { id: "pages", label: "pages", hint: "split & order", icon: "scissors" },
     { id: "signatures", label: "signatures", hint: "fold & order sheets", icon: "stack" },
     { id: "export", label: "export", hint: "print-ready pdf", icon: "printer" },
   ];

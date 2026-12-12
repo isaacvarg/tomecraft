@@ -20,6 +20,18 @@ export type ImpositionOptions = {
 };
 
 export type PdfPage = { width: number; height: number; spread: boolean };
+
+/** How one PDF page goes into the book; a list of these in book order is the page layout. */
+export type PageChoice = {
+  pdfPage: number; // 0-based
+  /** Cut into two book pages at this fraction of the width, or null to keep whole. */
+  split: number | null;
+};
+/** Where a spread is cut by default, and how far the cut may move (same as crates/core/src/layout.rs). */
+export const MIDDLE = 0.5;
+export const MIN_SPLIT = 0.25;
+export const MAX_SPLIT = 0.75;
+export const clampSplit = (at: number) => (Number.isFinite(at) ? Math.min(MAX_SPLIT, Math.max(MIN_SPLIT, at)) : MIDDLE);
 export type Book = { docId: number; path: string; name: string; pages: PdfPage[] };
 
 export const inApp = isTauri();
@@ -54,7 +66,8 @@ export type PaperChoice = "letter" | "legal" | "tabloid" | "a4" | "a3";
 export type ExportRequest = {
   source: string;
   output: string;
-  splits: boolean[];
+  /** Every PDF page once, in book order. */
+  pages: PageChoice[];
   imposition: ImpositionOptions;
   paper: PaperChoice;
   actualSize: boolean;

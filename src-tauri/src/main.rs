@@ -90,8 +90,8 @@ enum PaperChoice {
 struct ExportRequest {
     source: String,
     output: String,
-    /// Per PDF page: split into two book pages?
-    splits: Vec<bool>,
+    /// Every PDF page once, in book order, each kept whole or cut at a point.
+    pages: Vec<layout::PageChoice>,
     imposition: ImpositionOptions,
     paper: PaperChoice,
     actual_size: bool,
@@ -130,12 +130,7 @@ async fn export_book(request: ExportRequest) -> Result<ExportResult, String> {
     };
     let output = request.output.clone();
     let summary = tauri::async_runtime::spawn_blocking(move || {
-        tomecraft_export::export(
-            request.source.as_ref(),
-            Some(&request.splits),
-            &opts,
-            request.output.as_ref(),
-        )
+        tomecraft_export::export(request.source.as_ref(), Some(&request.pages), &opts, request.output.as_ref())
     })
     .await
     .map_err(|e| e.to_string())?
@@ -210,7 +205,12 @@ mod tests {
         let json = r#"{
             "source": "/books/tome.pdf",
             "output": "/books/tome-booklet.pdf",
-            "splits": [false, true, true, false],
+            "pages": [
+                { "pdfPage": 0, "split": null },
+                { "pdfPage": 2, "split": 0.47 },
+                { "pdfPage": 1, "split": 0.5 },
+                { "pdfPage": 3, "split": null }
+            ],
             "imposition": { "sheetsPerSignature": 4, "keepLastPageLast": true, "flip": "longEdge" },
             "paper": "a4",
             "actualSize": false,
@@ -221,7 +221,8 @@ mod tests {
         let r: ExportRequest = serde_json::from_str(json).unwrap();
         assert!(matches!(r.paper, PaperChoice::A4));
         assert_eq!(r.imposition.flip, tomecraft_core::imposition::DuplexFlip::LongEdge);
-        assert_eq!(r.splits.len(), 4);
+        assert_eq!(r.pages.len(), 4);
+        assert_eq!(r.pages[1], layout::PageChoice { pdf_page: 2, split: Some(0.47) });
         assert!(!r.collation_marks);
     }
 }
