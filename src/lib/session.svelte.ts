@@ -1,5 +1,5 @@
 // The book being worked on, shared by every step.
-import { openBook, type Book } from "./core";
+import { openBook, type Book, type DuplexFlip, type ImpositionOptions, type PaperChoice } from "./core";
 
 /** A PDF page as it appears in the finished book. */
 export type PageEntry = {
@@ -9,6 +9,26 @@ export type PageEntry = {
   firstPage: number; // 1-based book page it starts on
   pageCount: 1 | 2;
 };
+
+/** How the book gets folded and printed. Shared by the Signatures and Export steps. */
+class Settings {
+  sheets = $state(4);
+  flip = $state<DuplexFlip>("shortEdge");
+  keepLastPageLast = $state(true);
+  paper = $state<PaperChoice>("letter");
+  actualSize = $state(false);
+  creepMm = $state(0);
+  foldMarks = $state(true);
+  collationMarks = $state(true);
+
+  imposition = $derived<ImpositionOptions>({
+    sheetsPerSignature: this.sheets,
+    keepLastPageLast: this.keepLastPageLast,
+    flip: this.flip,
+  });
+}
+
+export const settings = new Settings();
 
 class Session {
   book = $state<Book | null>(null);

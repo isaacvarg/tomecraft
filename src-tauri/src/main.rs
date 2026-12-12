@@ -3,7 +3,7 @@
 
 use std::path::PathBuf;
 
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use tauri::{
     Manager, State,
     http::{Response, StatusCode, header},
@@ -12,6 +12,7 @@ use tomecraft_core::{
     imposition::{self, ImpositionOptions, Plan},
     layout,
 };
+use tomecraft_export::{ExportOptions, PageScale, Paper};
 use tomecraft_render::Renderer;
 
 struct AppState {
@@ -74,6 +75,82 @@ fn plan_signatures(pages: usize, options: ImpositionOptions) -> Plan {
     imposition::plan(pages, options)
 }
 
+#[derive(Deserialize, Clone, Copy)]
+#[serde(rename_all = "camelCase")]
+enum PaperChoice {
+    Letter,
+    Legal,
+    Tabloid,
+    A4,
+    A3,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct ExportRequest {
+    source: String,
+    output: String,
+    /// Per PDF page: split into two book pages?
+    splits: Vec<bool>,
+    imposition: ImpositionOptions,
+    paper: PaperChoice,
+    actual_size: bool,
+    creep_mm: f32,
+    fold_marks: bool,
+    collation_marks: bool,
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct ExportResult {
+    path: String,
+    book_pages: usize,
+    signatures: usize,
+    sheets: usize,
+    blanks: usize,
+    output_pages: usize,
+}
+
+/// Write the imposed, print-ready PDF.
+#[tauri::command]
+async fn export_book(request: ExportRequest) -> Result<ExportResult, String> {
+    let opts = ExportOptions {
+        imposition: request.imposition,
+        paper: match request.paper {
+            PaperChoice::Letter => Paper::Letter,
+            PaperChoice::Legal => Paper::Legal,
+            PaperChoice::Tabloid => Paper::Tabloid,
+            PaperChoice::A4 => Paper::A4,
+            PaperChoice::A3 => Paper::A3,
+        },
+        scale: if request.actual_size { PageScale::Actual } else { PageScale::Fit },
+        creep_mm: request.creep_mm,
+        fold_marks: request.fold_marks,
+        collation_marks: request.collation_marks,
+    };
+    let output = request.output.clone();
+    let summary = tauri::async_runtime::spawn_blocking(move || {
+        tomecraft_export::export(
+            request.source.as_ref(),
+            Some(&request.splits),
+            &opts,
+            request.output.as_ref(),
+        )
+    })
+    .await
+    .map_err(|e| e.to_string())?
+    .map_err(|e| e.to_string())?;
+
+    Ok(ExportResult {
+        path: output,
+        book_pages: summary.book_pages,
+        signatures: summary.signatures,
+        sheets: summary.sheets,
+        blanks: summary.blanks,
+        output_pages: summary.output_pages,
+    })
+}
+
 /// `thumb://localhost/<doc_id>/<page>?h=<pixels>` → JPEG of that PDF page.
 fn serve_thumbnail(renderer: &Renderer, uri: &tauri::http::Uri) -> Response<Vec<u8>> {
     let not_found = |msg: String| {
@@ -111,13 +188,40 @@ fn main() {
 
     tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
+        .plugin(tauri_plugin_opener::init())
         .manage(AppState { renderer })
         .register_asynchronous_uri_scheme_protocol("thumb", |ctx, request, responder| {
             let renderer = ctx.app_handle().state::<AppState>().renderer.clone();
             let uri = request.uri().clone();
             std::thread::spawn(move || responder.respond(serve_thumbnail(&renderer, &uri)));
         })
-        .invoke_handler(tauri::generate_handler![open_book, startup_file, plan_signatures])
+        .invoke_handler(tauri::generate_handler![open_book, startup_file, plan_signatures, export_book])
         .run(tauri::generate_context!())
         .expect("error while running Tomecraft");
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Same shape as `ExportRequest` in src/lib/core.ts.
+    #[test]
+    fn export_request_matches_the_frontend() {
+        let json = r#"{
+            "source": "/books/tome.pdf",
+            "output": "/books/tome-booklet.pdf",
+            "splits": [false, true, true, false],
+            "imposition": { "sheetsPerSignature": 4, "keepLastPageLast": true, "flip": "longEdge" },
+            "paper": "a4",
+            "actualSize": false,
+            "creepMm": 0.1,
+            "foldMarks": true,
+            "collationMarks": false
+        }"#;
+        let r: ExportRequest = serde_json::from_str(json).unwrap();
+        assert!(matches!(r.paper, PaperChoice::A4));
+        assert_eq!(r.imposition.flip, tomecraft_core::imposition::DuplexFlip::LongEdge);
+        assert_eq!(r.splits.len(), 4);
+        assert!(!r.collation_marks);
+    }
 }

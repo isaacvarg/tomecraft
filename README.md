@@ -9,6 +9,7 @@ split two-page spreads, order the pages, impose them onto sheets, export.
 |---|---|
 | `crates/core` | Rust library: spread detection, page layout, signature imposition. No GUI, fully unit-tested. |
 | `crates/render` | Opens PDFs and renders page thumbnails with pdfium, on its own worker thread. |
+| `crates/export` | Writes the imposed PDF with lopdf: pages placed as vector Form XObjects, spreads split by clipping. |
 | `crates/cli` | `tomecraft` command-line tool on top of the core. Handy for checking the maths. |
 | `src-tauri` | Tauri 2 desktop app: exposes the core to the UI as commands. |
 | `src` | Svelte 5 + Vite frontend (the lavender/plum "sticker" look). |
@@ -54,6 +55,12 @@ Try the imposition maths from the terminal:
 cargo run -p tomecraft-cli -- plan --pages 126 --sheets 4
 ```
 
+Make a print-ready booklet from the terminal (see `--help` for paper, flip, creep and marks):
+
+```bash
+cargo run -p tomecraft-cli -- export book.pdf -o book-booklet.pdf --sheets 4
+```
+
 Type-check the frontend:
 
 ```bash
@@ -84,5 +91,7 @@ cargo tauri build
 - [x] Import screen: file picker, drag-and-drop, open from the command line
 - [x] Pages screen: split or keep each spread
 - [ ] Pages screen: reorder, adjust split point
-- [ ] Write the imposed PDF (lopdf), with crop-based splitting, creep and fold marks
-- [ ] Export screen
+- [x] Write the imposed PDF (lopdf), with crop-based splitting, creep, fold and collation marks
+- [x] Export screen and `tomecraft export` command
+- [ ] One PDF per signature
+- [ ] Package for NixOS (flake package) and AppImage with pdfium bundled

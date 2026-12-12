@@ -1,0 +1,10 @@
+[package]
+name = "tomecraft-export"
+description = "Write imposed, print-ready signature PDFs"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+lopdf = "0.48.0"
+tomecraft-core.workspace = true

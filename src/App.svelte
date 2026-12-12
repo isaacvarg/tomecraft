@@ -8,6 +8,7 @@
   import ImportStep from "./steps/ImportStep.svelte";
   import PagesStep from "./steps/PagesStep.svelte";
   import SignaturesStep from "./steps/SignaturesStep.svelte";
+  import ExportStep from "./steps/ExportStep.svelte";
 
   type Step = "import" | "pages" | "signatures" | "export";
   const steps: { id: Step; label: string; hint: string; icon: DoodleName }[] = [
@@ -120,10 +121,7 @@
     {:else if step === "signatures"}
       <SignaturesStep />
     {:else}
-      <Panel tag="main" class="canvas">
-        <h1>export</h1>
-        <p class="soft">Not built yet. Writing the imposed PDF comes next.</p>
-      </Panel>
+      <ExportStep onimport={() => (step = "import")} />
     {/if}
   </div>
 </div>

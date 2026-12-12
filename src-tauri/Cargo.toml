@@ -16,5 +16,10 @@ tauri-build = { version = "2.8.0", features = [] }
 serde = { version = "1.0.230", features = ["derive"] }
 tauri = { version = "2.13.0", features = [] }
 tauri-plugin-dialog = "2.9.0"
+tauri-plugin-opener = "2.7.3"
 tomecraft-core = { workspace = true, features = ["serde"] }
+tomecraft-export.workspace = true
 tomecraft-render.workspace = true
+
+[dev-dependencies]
+serde_json = "1.0.157"

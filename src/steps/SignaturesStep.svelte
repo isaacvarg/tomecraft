@@ -1,14 +1,11 @@
 <script lang="ts">
   import Panel from "../lib/Panel.svelte";
   import Doodle from "../lib/Doodle.svelte";
-  import { planSignatures, slotLabel, type DuplexFlip, type Plan } from "../lib/core";
-  import { session } from "../lib/session.svelte";
+  import { planSignatures, slotLabel, type Plan } from "../lib/core";
+  import { session, settings } from "../lib/session.svelte";
 
   // Used only when no book is open, to try the maths with any page count.
   let manualPages = $state(126);
-  let sheets = $state(4);
-  let flip = $state<DuplexFlip>("shortEdge");
-  let keepLastPageLast = $state(true);
   let sigIndex = $state(0);
   let sheetIndex = $state(0);
 
@@ -18,19 +15,19 @@
   const pages = $derived(session.book ? session.pageCount : Math.max(1, Math.floor(manualPages || 1)));
 
   $effect(() => {
-    planSignatures(pages, { sheetsPerSignature: sheets, keepLastPageLast, flip })
+    planSignatures(pages, settings.imposition)
       .then((p) => {
         plan = p;
         error = null;
         sigIndex = Math.min(sigIndex, p.signatures.length - 1);
-        sheetIndex = Math.min(sheetIndex, sheets - 1);
+        sheetIndex = Math.min(sheetIndex, settings.sheets - 1);
       })
       .catch((e) => (error = String(e)));
   });
 
   const sig = $derived(plan?.signatures[sigIndex]);
   const sheet = $derived(sig?.sheets[sheetIndex]);
-  const perSig = $derived(sheets * 4);
+  const perSig = $derived(settings.sheets * 4);
   const range = (i: number) => `${i * perSig + 1}–${Math.min((i + 1) * perSig, plan?.pageCount ?? 0)}`;
 </script>
 
@@ -42,7 +39,7 @@
   {#if plan && sig && sheet}
     <div class="title-row">
       <h1>signature {sigIndex + 1}, sheet {sheetIndex + 1}</h1>
-      <span class="soft">pages {range(sigIndex)} · fold in half, nest {sheets} sheets</span>
+      <span class="soft">pages {range(sigIndex)} · fold in half, nest {settings.sheets} sheets</span>
     </div>
 
     <div class="sides">
@@ -101,9 +98,9 @@
   <div class="field">
     sheets per signature
     <div class="stepper">
-      <button aria-label="Fewer sheets" onclick={() => (sheets = Math.max(1, sheets - 1))}>−</button>
-      <span class="hand count">{sheets}</span>
-      <button aria-label="More sheets" onclick={() => (sheets = Math.min(12, sheets + 1))}>+</button>
+      <button aria-label="Fewer sheets" onclick={() => (settings.sheets = Math.max(1, settings.sheets - 1))}>−</button>
+      <span class="hand count">{settings.sheets}</span>
+      <button aria-label="More sheets" onclick={() => (settings.sheets = Math.min(12, settings.sheets + 1))}>+</button>
       <span class="soft small">= {perSig} pages each</span>
     </div>
   </div>
@@ -111,22 +108,22 @@
   <div class="field">
     duplex flip
     <div class="row">
-      <button class="chip" aria-pressed={flip === "shortEdge"} onclick={() => (flip = "shortEdge")}>short edge</button>
-      <button class="chip" aria-pressed={flip === "longEdge"} onclick={() => (flip = "longEdge")}>long edge</button>
+      <button class="chip" aria-pressed={settings.flip === "shortEdge"} onclick={() => (settings.flip = "shortEdge")}>short edge</button>
+      <button class="chip" aria-pressed={settings.flip === "longEdge"} onclick={() => (settings.flip = "longEdge")}>long edge</button>
     </div>
   </div>
 
   <label class="check">
-    <input type="checkbox" bind:checked={keepLastPageLast} />
+    <input type="checkbox" bind:checked={settings.keepLastPageLast} />
     last page on the back cover
   </label>
 
   {#if plan}
     <div class="note">
-      {plan.signatures.length} signatures, {plan.signatures.length * sheets} sheets.
+      {plan.signatures.length} signatures, {plan.signatures.length * settings.sheets} sheets.
       {#if plan.blanks > 0}
         {plan.blanks} blank page{plan.blanks === 1 ? "" : "s"} added
-        {keepLastPageLast ? "before the back cover" : "at the end"}.
+        {settings.keepLastPageLast ? "before the back cover" : "at the end"}.
       {/if}
     </div>
   {/if}

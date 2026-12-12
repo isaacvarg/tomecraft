@@ -1,6 +1,7 @@
 // Typed wrappers around the Rust commands in src-tauri/src/main.rs.
 import { invoke, isTauri } from "@tauri-apps/api/core";
-import { open } from "@tauri-apps/plugin-dialog";
+import { open, save } from "@tauri-apps/plugin-dialog";
+import { revealItemInDir } from "@tauri-apps/plugin-opener";
 
 export type Slot = { kind: "page"; page: number } | { kind: "blank" };
 export type Sheet = { front: [Slot, Slot]; back: [Slot, Slot] };
@@ -48,5 +49,39 @@ export function thumbUrl(docId: number, page: number, height: number): string {
   const base = /Windows|Android/.test(navigator.userAgent) ? "http://thumb.localhost" : "thumb://localhost";
   return `${base}/${docId}/${page}?h=${Math.round(height)}`;
 }
+
+export type PaperChoice = "letter" | "legal" | "tabloid" | "a4" | "a3";
+export type ExportRequest = {
+  source: string;
+  output: string;
+  splits: boolean[];
+  imposition: ImpositionOptions;
+  paper: PaperChoice;
+  actualSize: boolean;
+  creepMm: number;
+  foldMarks: boolean;
+  collationMarks: boolean;
+};
+export type ExportResult = {
+  path: string;
+  bookPages: number;
+  signatures: number;
+  sheets: number;
+  blanks: number;
+  outputPages: number;
+};
+
+export function exportBook(request: ExportRequest): Promise<ExportResult> {
+  return invoke<ExportResult>("export_book", { request });
+}
+
+/** Ask where to save a PDF. Resolves to null if cancelled. */
+export async function chooseSavePath(defaultPath: string): Promise<string | null> {
+  const path = await save({ defaultPath, filters: [{ name: "PDF", extensions: ["pdf"] }] });
+  if (!path) return null;
+  return path.toLowerCase().endsWith(".pdf") ? path : `${path}.pdf`;
+}
+
+export const showInFolder = (path: string) => revealItemInDir(path);
 
 export const slotLabel = (s: Slot) => (s.kind === "page" ? String(s.page) : "—");
