@@ -2,6 +2,7 @@
   import { onMount } from "svelte";
   import { getCurrentWebview } from "@tauri-apps/api/webview";
   import Panel from "./lib/Panel.svelte";
+  import About from "./lib/About.svelte";
   import Doodle, { type DoodleName } from "./lib/Doodle.svelte";
   import { inApp, startupFile } from "./lib/core";
   import { session } from "./lib/session.svelte";
@@ -20,6 +21,7 @@
 
   let step = $state<Step>("import");
   let dark = $state(false);
+  let aboutOpen = $state(false);
 
   $effect(() => {
     document.documentElement.dataset.theme = dark ? "dark" : "light";
@@ -89,8 +91,13 @@
         <Doodle name="moon" size={20} />
       </button>
     </div>
+    <button class="about" aria-label="About Tomecraft" title="About Tomecraft" onclick={() => (aboutOpen = true)}>
+      <Doodle name="info" size={22} />
+    </button>
     <button class="pill primary" onclick={() => (step = "export")}>make booklet ✦</button>
   </header>
+
+  <About bind:open={aboutOpen} />
 
   {#if !inApp}
     <p class="notice">The PDF work runs in Rust, so open this with <code>cargo tauri dev</code> rather than a plain browser.</p>
@@ -145,6 +152,7 @@
   .theme { display: flex; gap: 4px; background: var(--panel); border: 2px solid var(--line); border-radius: 999px; padding: 4px; }
   .theme button { width: 40px; height: 36px; border-radius: 999px; border: 0; background: transparent; display: grid; place-items: center; }
   .theme button[aria-pressed="true"] { background: var(--pink); color: #2e1f3d; }
+  .about { width: 48px; height: 48px; border-radius: 999px; border: 2px solid var(--line); background: var(--panel); display: grid; place-items: center; }
 
   .kicker { font-size: 20px; color: var(--soft); padding: 0 10px 4px; }
   .step { display: flex; align-items: center; gap: 12px; text-align: left; padding: 10px 12px; min-height: 56px; border-radius: 16px; border: 2px solid transparent; background: transparent; }

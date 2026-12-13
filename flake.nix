@@ -57,8 +57,11 @@
         cargoLock.lockFile = ./Cargo.lock;
 
         cargoBuildFlags = [ "-p" "tomecraft-cli" ];
+        # The update check's TLS (rustls with aws-lc) links nixpkgs' aws-lc.
+        nativeBuildInputs = [ pkgs.pkg-config ];
+        buildInputs = [ pkgs.aws-lc ];
         # The app crate needs WebKitGTK to build, so test the rest of the workspace.
-        cargoTestFlags = [ "-p" "tomecraft-core" "-p" "tomecraft-render" "-p" "tomecraft-export" "-p" "tomecraft-cli" ];
+        cargoTestFlags = [ "-p" "tomecraft-core" "-p" "tomecraft-render" "-p" "tomecraft-export" "-p" "tomecraft-update" "-p" "tomecraft-cli" ];
         preCheck = ''
           export PDFIUM_DYNAMIC_LIB_PATH=${pkgs.pdfium}/lib
         '';
@@ -89,7 +92,8 @@
           wrapGAppsHook3
         ];
 
-        buildInputs = (tauriLibs pkgs) ++ [ pkgs.gsettings-desktop-schemas ];
+        # aws-lc: for the update check's TLS, as in the CLI.
+        buildInputs = (tauriLibs pkgs) ++ [ pkgs.gsettings-desktop-schemas pkgs.aws-lc ];
 
         buildAndTestSubdir = "src-tauri";
 

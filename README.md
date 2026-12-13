@@ -10,11 +10,13 @@ split two-page spreads, order the pages, impose them onto sheets, export.
 | `crates/core` | Rust library: spread detection, page layout, signature imposition. No GUI, fully unit-tested. |
 | `crates/render` | Opens PDFs and renders page thumbnails with pdfium, on its own worker thread. |
 | `crates/export` | Writes the imposed PDF with lopdf: pages placed as vector Form XObjects, spreads split by clipping. |
+| `crates/update` | The running version, how it was installed, the latest GitHub release, and the AppImage's self-update. |
 | `crates/cli` | `tomecraft` command-line tool on top of the core. Handy for checking the maths. |
 | `src-tauri` | Tauri 2 desktop app: exposes the core to the UI as commands. |
 | `src` | Svelte 5 + Vite frontend (the lavender/plum "sticker" look). |
 | `flake.nix` | Dev shell with Rust, Node, pnpm, `cargo-tauri`, WebKitGTK, and pdfium; packages for the app and the CLI. |
-| `scripts` | Fetch a pinned libpdfium and build the AppImage in a container. |
+| `scripts` | Fetch a pinned libpdfium and build the AppImage (and .deb) in a container. |
+| `.github/workflows` | Publishes a release, with AppImages, .debs and checksums, when a version tag is pushed. |
 
 Pages are never rasterized: a spread is split by cropping each half, so text and vector art stay sharp.
 
@@ -97,19 +99,57 @@ On NixOS, add the flake as an input and install the package:
 With Home Manager, add the same packages to `home.packages`.
 The package installs a `Tomecraft` desktop entry and icons.
 
-### AppImage (other distros)
+### AppImage and .deb (other distros)
+
+Download the AppImage or the .deb for your machine from the [releases page](https://github.com/isaacvarg/tomecraft/releases).
+Make the AppImage executable (`chmod +x Tomecraft_*.AppImage`) and run it; install the .deb with `sudo apt install ./Tomecraft_*.deb`.
 
 The AppImage carries its own libpdfium and WebKitGTK. Like most AppImages it uses the host's graphics
 libraries (GL/EGL/GLES, Wayland, X11), which every desktop install has.
-Build it in an Ubuntu 22.04 container (needs Docker or Podman):
+To build it yourself, use an Ubuntu 22.04 container (needs Docker or Podman):
 
 ```bash
 scripts/build-appimage.sh
 ```
 
-The AppImage lands in `target/appimage/`.
+The AppImage lands in `target/appimage/`. Set `BUNDLES=appimage,deb` to build the .deb as well.
 Building on an older distro keeps it running on newer ones; building on NixOS isn't supported,
 because linuxdeploy can't find GTK's files in the Nix store and the result would depend on `/nix/store`.
+
+## Version and updates
+
+In the app, the **ⓘ** button at the top opens the About screen: it shows the version and how this copy was installed,
+and **check for updates** compares it with the latest release on GitHub. The app only goes online when you press that button.
+
+From the terminal:
+
+```bash
+tomecraft --version
+```
+
+```bash
+tomecraft version
+```
+
+```bash
+tomecraft update
+```
+
+`tomecraft version` also says how it was installed; `tomecraft update` checks GitHub and prints the steps to update.
+
+How an update is installed depends on how Tomecraft was installed:
+
+| Installed as | Updating |
+|---|---|
+| AppImage | The About screen downloads the new AppImage, checks it against the release's `SHA256SUMS`, and puts it in place of the old file (same name, so shortcuts keep working). Then **restart now**. |
+| .deb | Download the new .deb from the release, then `sudo apt install ./Tomecraft_<version>_<arch>.deb`. |
+| Nix profile | `nix profile upgrade tomecraft` (or `tomecraft-cli`). |
+| NixOS or Home Manager | In your system flake: `nix flake update tomecraft`, then `sudo nixos-rebuild switch --flake .` (or `home-manager switch --flake .`). |
+| `nix run` | `nix run github:isaacvarg/tomecraft --refresh` |
+| From a checkout | `git pull`, then build again. |
+
+The install is recognised from where the program lives: `$APPIMAGE` for an AppImage, `/nix/store` for Nix
+(and which Nix profile links to it), `/usr` for the .deb.
 
 ### Where libpdfium comes from
 
@@ -196,6 +236,19 @@ scripts/fetch-pdfium.sh
 cargo tauri build
 ```
 
+### Releasing
+
+1. Bump `version` in `Cargo.toml` (and `package.json` to match), and commit.
+2. Tag the commit and push the tag:
+
+   ```bash
+   git tag v0.2.0 && git push origin v0.2.0
+   ```
+
+The release workflow checks that the tag matches `Cargo.toml`, builds the AppImage and .deb for x86_64 and arm64 in the
+Ubuntu 22.04 container, and publishes them with `SHA256SUMS`. The AppImage updater needs that file, and expects Tauri's
+file names (`Tomecraft_<version>_<arch>.AppImage`).
+
 ### Notes
 
 - Flakes only see files tracked by git, so `git add` new files before `nix develop` or `nix build` picks them up.
@@ -220,3 +273,4 @@ cargo tauri build
 - [x] One PDF per signature
 - [x] Printing one side at a time (no automatic duplex): fronts and backs files, back-side options, test sheet
 - [x] Package for NixOS (flake package) and AppImage with pdfium bundled
+- [x] Version on the About screen and `tomecraft version`; update check; AppImage self-update; release workflow

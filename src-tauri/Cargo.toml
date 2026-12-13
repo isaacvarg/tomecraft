@@ -20,6 +20,7 @@ tauri-plugin-opener = "2.7.3"
 tomecraft-core = { workspace = true, features = ["serde"] }
 tomecraft-export.workspace = true
 tomecraft-render.workspace = true
+tomecraft-update.workspace = true
 
 [dev-dependencies]
 serde_json = "1.0.157"

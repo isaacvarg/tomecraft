@@ -1,7 +1,7 @@
 // Typed wrappers around the Rust commands in src-tauri/src/main.rs.
-import { invoke, isTauri } from "@tauri-apps/api/core";
+import { Channel, invoke, isTauri } from "@tauri-apps/api/core";
 import { open, save } from "@tauri-apps/plugin-dialog";
-import { revealItemInDir } from "@tauri-apps/plugin-opener";
+import { openUrl, revealItemInDir } from "@tauri-apps/plugin-opener";
 
 export type Slot = { kind: "page"; page: number } | { kind: "blank" };
 export type Sheet = { front: [Slot, Slot]; back: [Slot, Slot] };
@@ -134,3 +134,58 @@ export function turnStack(backs: ManualBacks): { short: string; full: string } {
         full: "Turn the stack over end to end and put it back in the tray, so the edge that came out of the printer first now goes in last.",
       };
 }
+
+/** How this copy was installed (see Install in crates/update). */
+export type Install =
+  | { kind: "appImage"; path: string }
+  | { kind: "nix"; via: "profile" | "configuration" | "other" }
+  | { kind: "deb" }
+  | { kind: "source"; exe: string };
+/** What to do to update (see Steps in crates/update). */
+export type UpdateSteps = {
+  /** The app can download and install the update itself (AppImage). */
+  automatic: boolean;
+  summary: string;
+  /** A file to download first, if any. */
+  download: string | null;
+  /** Commands to run, in order. */
+  commands: string[];
+};
+export type About = {
+  version: string;
+  install: Install;
+  installLabel: string;
+  steps: UpdateSteps;
+  homepage: string;
+  releasesPage: string;
+};
+export type Release = { version: string; url: string; notes: string; published: string | null };
+export type UpdateCheck = {
+  check: { current: string; latest: Release; newer: boolean };
+  steps: UpdateSteps;
+};
+export type Progress = { done: number; total: number | null };
+
+export function about(): Promise<About> {
+  return invoke<About>("about");
+}
+
+/** Ask GitHub for the latest release. Rejects with a readable message if it can't. */
+export function checkForUpdate(): Promise<UpdateCheck> {
+  return invoke<UpdateCheck>("check_for_update");
+}
+
+/** Replace this AppImage with the release the last check found. */
+export function installUpdate(onProgress: (p: Progress) => void): Promise<void> {
+  const channel = new Channel<Progress>();
+  channel.onmessage = onProgress;
+  return invoke("install_update", { onProgress: channel });
+}
+
+/** Start the updated AppImage and close this window. */
+export function restartUpdated(): Promise<void> {
+  return invoke("restart_updated");
+}
+
+/** Open a Tomecraft GitHub page in the browser. */
+export const openLink = (url: string) => openUrl(url);
