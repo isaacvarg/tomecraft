@@ -1,12 +1,13 @@
 // Hide the console window on Windows release builds; harmless elsewhere.
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
-use std::path::PathBuf;
+use std::{path::PathBuf, sync::Mutex};
 
 use serde::{Deserialize, Serialize};
 use tauri::{
-    Manager, State,
+    AppHandle, Manager, State,
     http::{Response, StatusCode, header},
+    ipc::Channel,
 };
 use tomecraft_core::{
     imposition::{self, ImpositionOptions, ManualBacks, Plan},
@@ -14,9 +15,14 @@ use tomecraft_core::{
 };
 use tomecraft_export::{ExportOptions, PageScale, Paper};
 use tomecraft_render::Renderer;
+use tomecraft_update::{Check, Install, Program, Release, Steps};
 
 struct AppState {
     renderer: Renderer,
+    /// How this copy was installed, found once at startup.
+    install: Install,
+    /// The release the last update check found, to install from.
+    latest: Mutex<Option<Release>>,
 }
 
 #[derive(Serialize)]
@@ -172,6 +178,93 @@ async fn write_test_sheet(output: String, paper: PaperChoice, backs: ManualBacks
     Ok(files.iter().map(|f| f.to_string_lossy().into_owned()).collect())
 }
 
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct About {
+    version: String,
+    install: Install,
+    install_label: String,
+    /// How to update, without knowing the latest release yet.
+    steps: Steps,
+    homepage: String,
+    releases_page: String,
+}
+
+/// The version, how it was installed, and where the project lives. Offline.
+#[tauri::command]
+fn about(state: State<'_, AppState>) -> About {
+    About {
+        version: tomecraft_update::VERSION.to_string(),
+        install_label: state.install.label().to_string(),
+        steps: tomecraft_update::steps(&state.install, Program::App, None),
+        install: state.install.clone(),
+        homepage: tomecraft_update::HOMEPAGE.to_string(),
+        releases_page: tomecraft_update::RELEASES_PAGE.to_string(),
+    }
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct UpdateCheck {
+    check: Check,
+    /// How to update to that release.
+    steps: Steps,
+}
+
+/// Ask GitHub for the latest release and compare it with this version.
+#[tauri::command]
+async fn check_for_update(state: State<'_, AppState>) -> Result<UpdateCheck, String> {
+    let check = tauri::async_runtime::spawn_blocking(tomecraft_update::check)
+        .await
+        .map_err(|e| e.to_string())?
+        .map_err(|e| e.to_string())?;
+    let steps = tomecraft_update::steps(&state.install, Program::App, Some(&check.latest));
+    *state.latest.lock().unwrap() = Some(check.latest.clone());
+    Ok(UpdateCheck { check, steps })
+}
+
+#[derive(Serialize, Clone)]
+#[serde(rename_all = "camelCase")]
+struct Progress {
+    done: u64,
+    total: Option<u64>,
+}
+
+/// Replace this AppImage with the release the last check found. Restart with
+/// `restart_updated` to run it.
+#[tauri::command]
+async fn install_update(state: State<'_, AppState>, on_progress: Channel<Progress>) -> Result<(), String> {
+    let Install::AppImage { path } = state.install.clone() else {
+        return Err("Only the AppImage can update itself.".into());
+    };
+    let release =
+        state.latest.lock().unwrap().clone().ok_or("Check for updates first.")?;
+    tauri::async_runtime::spawn_blocking(move || {
+        let mut last = 0;
+        tomecraft_update::install_appimage(&release, &path, |done, total| {
+            // About every 256 KiB is plenty for a progress bar.
+            if done == 0 || done - last >= 256 * 1024 || Some(done) == total {
+                last = done;
+                let _ = on_progress.send(Progress { done, total });
+            }
+        })
+    })
+    .await
+    .map_err(|e| e.to_string())?
+    .map_err(|e| e.to_string())
+}
+
+/// Start the updated AppImage and close this one.
+#[tauri::command]
+fn restart_updated(app: AppHandle, state: State<'_, AppState>) -> Result<(), String> {
+    let Install::AppImage { path } = &state.install else {
+        return Err("Only the AppImage can restart into an update.".into());
+    };
+    tomecraft_update::relaunch_command(path).spawn().map_err(|e| format!("Couldn't start the new version: {e}"))?;
+    app.exit(0);
+    Ok(())
+}
+
 /// `thumb://localhost/<doc_id>/<page>?h=<pixels>` → JPEG of that PDF page.
 fn serve_thumbnail(renderer: &Renderer, uri: &tauri::http::Uri) -> Response<Vec<u8>> {
     let not_found = |msg: String| {
@@ -206,17 +299,31 @@ fn serve_thumbnail(renderer: &Renderer, uri: &tauri::http::Uri) -> Response<Vec<
 
 fn main() {
     let renderer = Renderer::start().expect("couldn't load pdfium");
+    let install = tomecraft_update::detect(
+        &std::env::current_exe().unwrap_or_default(),
+        &tomecraft_update::Places::from_env(),
+    );
 
     tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_opener::init())
-        .manage(AppState { renderer })
+        .manage(AppState { renderer, install, latest: Mutex::new(None) })
         .register_asynchronous_uri_scheme_protocol("thumb", |ctx, request, responder| {
             let renderer = ctx.app_handle().state::<AppState>().renderer.clone();
             let uri = request.uri().clone();
             std::thread::spawn(move || responder.respond(serve_thumbnail(&renderer, &uri)));
         })
-        .invoke_handler(tauri::generate_handler![open_book, startup_file, plan_signatures, export_book, write_test_sheet])
+        .invoke_handler(tauri::generate_handler![
+            open_book,
+            startup_file,
+            plan_signatures,
+            export_book,
+            write_test_sheet,
+            about,
+            check_for_update,
+            install_update,
+            restart_updated
+        ])
         .run(tauri::generate_context!())
         .expect("error while running Tomecraft");
 }
@@ -260,6 +367,29 @@ mod tests {
         assert_eq!(r.pages[1], layout::PageChoice { pdf_page: 2, split: Some(0.47) });
         assert!(!r.collation_marks);
         assert!(r.per_signature);
+    }
+
+    /// Same shapes as `Install` and `UpdateSteps` in src/lib/core.ts.
+    #[test]
+    fn about_matches_the_frontend() {
+        let install = Install::AppImage { path: "/apps/Tomecraft.AppImage".into() };
+        let about = About {
+            version: "0.1.0".into(),
+            install_label: install.label().into(),
+            steps: tomecraft_update::steps(&install, Program::App, None),
+            install,
+            homepage: tomecraft_update::HOMEPAGE.into(),
+            releases_page: tomecraft_update::RELEASES_PAGE.into(),
+        };
+        let json = serde_json::to_value(&about).unwrap();
+        assert_eq!(json["install"], serde_json::json!({ "kind": "appImage", "path": "/apps/Tomecraft.AppImage" }));
+        assert_eq!(json["installLabel"], "AppImage");
+        assert_eq!(json["steps"]["automatic"], true);
+        assert!(json["steps"]["download"].is_null());
+        assert!(json["steps"]["commands"].as_array().unwrap().is_empty());
+        assert!(json["releasesPage"].is_string());
+        let nix = serde_json::to_value(Install::Nix { via: tomecraft_update::NixVia::Configuration }).unwrap();
+        assert_eq!(nix, serde_json::json!({ "kind": "nix", "via": "configuration" }));
     }
 
     /// Requests from before printing one side at a time existed still work.

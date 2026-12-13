@@ -1,6 +1,6 @@
 <script module lang="ts">
   // Hand-drawn style line icons. Decorative: always paired with a text label.
-  export type DoodleName = "book" | "import" | "scissors" | "stack" | "printer" | "sun" | "moon";
+  export type DoodleName = "book" | "import" | "scissors" | "stack" | "printer" | "sun" | "moon" | "info";
 </script>
 
 <script lang="ts">
@@ -34,5 +34,7 @@
     <circle cx="14" cy="14" r="4.5" /><path d="M14 3v3M14 22v3M3 14h3M22 14h3M6 6l2 2M20 20l2 2M6 22l2-2M20 8l2-2" />
   {:else if name === "moon"}
     <path d="M23 17A9 9 0 0 1 11 5a9 9 0 1 0 12 12z" />
+  {:else if name === "info"}
+    <path d="M14 3.5c6 0 10.5 4.4 10.5 10.3S20.2 24.5 14 24.5 3.5 20 3.5 14 8 3.5 14 3.5z" /><path d="M14 13v6.5" /><path d="M14 8.6v.4" />
   {/if}
 </svg>

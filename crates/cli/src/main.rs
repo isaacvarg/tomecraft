@@ -6,6 +6,7 @@ use tomecraft_core::{
     layout,
 };
 use tomecraft_export::{ExportOptions, PageScale, Paper};
+use tomecraft_update::Program;
 
 /// Tomecraft from the terminal: handy for checking the maths without the GUI.
 #[derive(Parser)]
@@ -96,6 +97,10 @@ enum Command {
         #[command(flatten)]
         backs: BackArgs,
     },
+    /// Show this version of Tomecraft, how it was installed, and how to update it.
+    Version,
+    /// Check GitHub for a newer release, and show how to update to it.
+    Update,
 }
 
 /// How the backs are prepared when printing one side at a time. The defaults
@@ -327,6 +332,8 @@ fn main() -> ExitCode {
                 }
             }
         }
+        Command::Version => version(),
+        Command::Update => return update(),
         Command::TestSheet { output, paper, backs } => {
             let backs = backs.backs();
             match tomecraft_export::test_sheet(paper_of(paper), backs, &output) {
@@ -349,6 +356,49 @@ fn main() -> ExitCode {
             }
         }
     }
+    ExitCode::SUCCESS
+}
+
+fn this_install() -> tomecraft_update::Install {
+    let exe = std::env::current_exe().unwrap_or_default();
+    tomecraft_update::detect(&exe, &tomecraft_update::Places::from_env())
+}
+
+fn print_steps(steps: &tomecraft_update::Steps) {
+    println!("{}", steps.summary);
+    if let Some(url) = &steps.download {
+        println!("  download {url}");
+    }
+    for c in &steps.commands {
+        println!("  {c}");
+    }
+}
+
+/// `tomecraft version`: works offline.
+fn version() {
+    let install = this_install();
+    println!("tomecraft {}", tomecraft_update::VERSION);
+    println!("installed as: {}", install.label());
+    println!("\nTo update: run `tomecraft update` to check for a newer release.");
+    print_steps(&tomecraft_update::steps(&install, Program::Cli, None));
+}
+
+/// `tomecraft update`: compares with the latest release and shows how to update.
+fn update() -> ExitCode {
+    let check = match tomecraft_update::check() {
+        Ok(c) => c,
+        Err(e) => {
+            eprintln!("tomecraft: couldn't check for updates: {e}");
+            return ExitCode::FAILURE;
+        }
+    };
+    if !check.newer {
+        println!("tomecraft {} is the latest version.", check.current);
+        return ExitCode::SUCCESS;
+    }
+    println!("tomecraft {} is out (you have {}).", check.latest.version, check.current);
+    println!("What's new: {}\n", check.latest.url);
+    print_steps(&tomecraft_update::steps(&this_install(), Program::Cli, Some(&check.latest)));
     ExitCode::SUCCESS
 }
 

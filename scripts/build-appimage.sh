@@ -3,12 +3,14 @@
 # The AppImage lands in target/appimage/.
 #
 # Usage: scripts/build-appimage.sh   (needs Docker or Podman)
+#        BUNDLES=appimage,deb scripts/build-appimage.sh   (the .deb too, as releases do)
 set -euo pipefail
 
 root="$(cd "$(dirname "$0")/.." && pwd)"
 engine="${CONTAINER_ENGINE:-$(command -v docker || command -v podman)}"
 image="tomecraft-appimage-build"
 out="$root/target/appimage"
+bundles="${BUNDLES:-appimage}"
 
 "$engine" build -t "$image" "$root/scripts/appimage"
 mkdir -p "$out"
@@ -25,9 +27,10 @@ git -C "$root" ls-files -z --cached --others --exclude-standard \
         mkdir /build && cd /build && tar -xf -
         scripts/fetch-pdfium.sh
         pnpm install --frozen-lockfile
-        tauri build --bundles appimage
+        tauri build --bundles $bundles
         cp target/release/bundle/appimage/*.AppImage /out/
+        if [ -d target/release/bundle/deb ]; then cp target/release/bundle/deb/*.deb /out/; fi
         chown -R $(id -u):$(id -g) /out
       "
 
-ls -1 "$out"/*.AppImage
+ls -1 "$out"
