@@ -4352,7 +4352,7 @@ dependencies = [
 
 [[package]]
 name = "tomecraft-app"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "serde",
  "serde_json",
@@ -4368,7 +4368,7 @@ dependencies = [
 
 [[package]]
 name = "tomecraft-cli"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "clap",
  "tomecraft-core",
@@ -4378,14 +4378,14 @@ dependencies = [
 
 [[package]]
 name = "tomecraft-core"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "serde",
 ]
 
 [[package]]
 name = "tomecraft-export"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "lopdf",
  "tomecraft-core",
@@ -4393,7 +4393,7 @@ dependencies = [
 
 [[package]]
 name = "tomecraft-render"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "image",
  "pdfium-render",
@@ -4402,7 +4402,7 @@ dependencies = [
 
 [[package]]
 name = "tomecraft-update"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "semver",
  "serde",
