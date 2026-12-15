@@ -297,7 +297,24 @@ fn serve_thumbnail(renderer: &Renderer, uri: &tauri::http::Uri) -> Response<Vec<
     }
 }
 
+/// WebKitGTK's fast path hands frames to the compositor as GPU buffers. With
+/// NVIDIA's own driver that can leave the window blank, so it's turned off there.
+/// Elsewhere it stays on: without it every frame is copied through main memory,
+/// which makes animations stutter. Setting the variable yourself wins either way
+/// (`0` keeps the fast path).
+#[cfg(target_os = "linux")]
+fn avoid_blank_window() {
+    const SWITCH: &str = "WEBKIT_DISABLE_DMABUF_RENDERER";
+    if std::env::var_os(SWITCH).is_none() && std::path::Path::new("/proc/driver/nvidia/version").exists() {
+        // SAFETY: called first thing in main, before any other thread exists.
+        unsafe { std::env::set_var(SWITCH, "1") };
+    }
+}
+
 fn main() {
+    #[cfg(target_os = "linux")]
+    avoid_blank_window();
+
     let renderer = Renderer::start().expect("couldn't load pdfium");
     let install = tomecraft_update::detect(
         &std::env::current_exe().unwrap_or_default(),

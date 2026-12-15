@@ -70,7 +70,7 @@ nix run .#cli -- --help
 ```
 
 The Nix package uses nixpkgs' pdfium, so nothing is downloaded at runtime.
-It sets `PDFIUM_DYNAMIC_LIB_PATH` and `WEBKIT_DISABLE_DMABUF_RENDERER=1` only if they aren't already set, so you can override either.
+It sets `PDFIUM_DYNAMIC_LIB_PATH` only if it isn't already set, so you can override it.
 
 On NixOS, add the flake as an input and install the package:
 
@@ -253,8 +253,9 @@ file names (`Tomecraft_<version>_<arch>.AppImage`).
 
 - Flakes only see files tracked by git, so `git add` new files before `nix develop` or `nix build` picks them up.
 - After changing `pnpm-lock.yaml`, update the `pnpmDeps` hash in `flake.nix`: set it to `lib.fakeHash`, run `nix build`, and copy the hash from the error.
-- The shell sets `WEBKIT_DISABLE_DMABUF_RENDERER=1` to avoid blank windows on some GPU/Wayland setups.
-  Remove it from `flake.nix` if rendering is fine without it.
+- With NVIDIA's own driver the app sets `WEBKIT_DISABLE_DMABUF_RENDERER=1` for itself, because WebKitGTK can show a blank
+  window there. It makes animations slower. Set the variable to `1` if you get a blank window on another GPU, or to `0` to
+  try the fast path on NVIDIA.
 - Regenerate app icons after editing `assets/icon.svg`:
   `magick -background none -density 300 assets/icon.svg -resize 1024x1024 assets/icon.png && cargo tauri icon assets/icon.png -o src-tauri/icons`
   (then delete the generated `android/`, `ios/` and `Square*` files).
