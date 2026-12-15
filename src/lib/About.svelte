@@ -178,7 +178,7 @@
       <button class="link" onclick={() => info && openLink(info.homepage)}>project page</button>
       <button class="link" onclick={() => info && openLink(info.releasesPage)}>all releases</button>
     {/if}
-    <span class="soft small">MIT or Apache-2.0</span>
+    <span class="soft small">MIT license</span>
     <span class="spacer"></span>
     <button class="pill" onclick={() => (open = false)}>close</button>
   </div>
