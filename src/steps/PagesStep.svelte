@@ -1,8 +1,9 @@
 <script lang="ts">
-  import { tick } from "svelte";
+  import { onMount, tick } from "svelte";
   import { flip } from "svelte/animate";
   import Panel from "../lib/Panel.svelte";
   import { MAX_SPLIT, MIDDLE, MIN_SPLIT, thumbUrl } from "../lib/core";
+  import { reducedMotion, snip, TURN_MS } from "../lib/motion";
   import { session, type PageEntry } from "../lib/session.svelte";
 
   let { onimport }: { onimport: () => void } = $props();
@@ -10,13 +11,33 @@
   // Thumbnails are drawn 120 px tall; ask for 2x so they're crisp on HiDPI screens.
   const THUMB_HEIGHT = 120;
   const dpr = typeof window === "undefined" ? 1 : Math.min(window.devicePixelRatio || 1, 3);
-  const reduceMotion = typeof window !== "undefined" && window.matchMedia("(prefers-reduced-motion: reduce)").matches;
 
   const label = (e: PageEntry) =>
     e.pageCount === 2 ? `p. ${e.firstPage} · ${e.firstPage + 1}` : `p. ${e.firstPage}`;
   const note = (e: PageEntry) =>
     !e.spread ? `pdf page ${e.index + 1}` : e.split ? `pdf page ${e.index + 1} · split` : `pdf page ${e.index + 1} · whole`;
   const percent = (at: number) => `${Math.round(at * 1000) / 10}%`;
+
+  // Building every card of a long book at once would freeze the page turn that
+  // brings this step in. Start with enough to fill the window, then add the rest
+  // a few per frame once the page has turned.
+  let shown = $state(Math.ceil(window.innerWidth / 190) * Math.ceil(window.innerHeight / 240));
+  onMount(() => {
+    let frame = 0;
+    const more = () => {
+      if (shown >= session.entries.length) {
+        shown = Infinity;
+        return;
+      }
+      shown += 12;
+      frame = requestAnimationFrame(more);
+    };
+    const timer = setTimeout(more, reducedMotion() ? 0 : TURN_MS + 50);
+    return () => {
+      clearTimeout(timer);
+      cancelAnimationFrame(frame);
+    };
+  });
 
   /** Read out after a page moves, for screen readers. */
   let announcement = $state("");
@@ -121,7 +142,7 @@
     </p>
 
     <div class="grid" class:reordering={drag !== null}>
-      {#each session.entries as e (e.index)}
+      {#each session.entries.slice(0, shown) as e (e.index)}
         {@const page = book.pages[e.index]}
         {@const w = (THUMB_HEIGHT * page.width) / page.height}
         {@const n = session.entries.length}
@@ -133,7 +154,7 @@
           class:drop-before={drag && drag.over === e.position && !drag.after && dropTarget(drag) !== drag.from}
           class:drop-after={drag && drag.over === e.position && drag.after && dropTarget(drag) !== drag.from}
           data-position={e.position}
-          animate:flip={{ duration: reduceMotion || drag ? 0 : 200 }}
+          animate:flip={{ duration: reducedMotion() || drag ? 0 : 200 }}
         >
           <div class="order">
             <button
@@ -180,6 +201,7 @@
                   style:left="{e.splitAt * 100}%"
                   aria-hidden="true"
                   title="drag to move the cut"
+                  in:snip
                   onpointerdown={(ev) => startCut(ev, e.index)}
                   onpointermove={(ev) => cutMove(ev, e.index)}
                   onpointerup={() => (cutting = null)}

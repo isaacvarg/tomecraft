@@ -3,8 +3,11 @@
   import { getCurrentWebview } from "@tauri-apps/api/webview";
   import Panel from "./lib/Panel.svelte";
   import About from "./lib/About.svelte";
+  import Backdrop from "./lib/Backdrop.svelte";
+  import ClickSparks from "./lib/ClickSparks.svelte";
   import Doodle, { type DoodleName } from "./lib/Doodle.svelte";
   import { inApp, startupFile } from "./lib/core";
+  import { turnPage } from "./lib/motion";
   import { session } from "./lib/session.svelte";
   import ImportStep from "./steps/ImportStep.svelte";
   import PagesStep from "./steps/PagesStep.svelte";
@@ -22,8 +25,21 @@
   let step = $state<Step>("import");
   let dark = $state(false);
   let aboutOpen = $state(false);
+  let stage: HTMLElement;
 
-  $effect(() => {
+  const place = $derived(steps.findIndex((s) => s.id === step));
+  let forward = true; // which way the page turns
+
+  function go(to: Step) {
+    if (to === step) return;
+    forward = steps.findIndex((s) => s.id === to) > place;
+    step = to;
+    // Coming from far down a long step, start the next one at its top.
+    if (stage.getBoundingClientRect().top < 0) stage.scrollIntoView();
+  }
+
+  // Before other effects, so the backdrop reads the new theme's colours.
+  $effect.pre(() => {
     document.documentElement.dataset.theme = dark ? "dark" : "light";
   });
 
@@ -31,7 +47,7 @@
   onMount(() => {
     if (!inApp) return;
     startupFile().then(async (path) => {
-      if (path && (await session.open(path))) step = "pages";
+      if (path && (await session.open(path))) go("pages");
     });
     const unlisten = getCurrentWebview().onDragDropEvent(async (event) => {
       const e = event.payload;
@@ -43,7 +59,7 @@
         session.dragging = false;
         const pdf = e.paths.find((p) => p.toLowerCase().endsWith(".pdf"));
         if (pdf) {
-          step = "import";
+          go("import");
           await session.open(pdf);
         }
       }
@@ -52,21 +68,8 @@
   });
 </script>
 
-<svg width="0" height="0" style="position:absolute" aria-hidden="true">
-  <defs>
-    <filter id="grain">
-      <feTurbulence type="fractalNoise" baseFrequency="0.9" numOctaves="2" stitchTiles="stitch" />
-      <feColorMatrix type="saturate" values="0" />
-    </filter>
-  </defs>
-</svg>
-
-<div class="backdrop" aria-hidden="true">
-  <div class="blob b1"></div>
-  <div class="blob b2"></div>
-  <div class="blob b3"></div>
-  <svg class="grain"><rect width="100%" height="100%" filter="url(#grain)" /></svg>
-</div>
+<Backdrop {dark} />
+<ClickSparks />
 
 <div class="app">
   <header>
@@ -94,7 +97,7 @@
     <button class="about" aria-label="About Tomecraft" title="About Tomecraft" onclick={() => (aboutOpen = true)}>
       <Doodle name="info" size={22} />
     </button>
-    <button class="pill primary" onclick={() => (step = "export")}>make booklet ✦</button>
+    <button class="pill primary" onclick={() => go("export")}>make booklet ✦</button>
   </header>
 
   <About bind:open={aboutOpen} />
@@ -106,41 +109,44 @@
   <div class="workspace">
     <Panel tag="nav" label="Steps" class="steps">
       <span class="hand kicker">the steps</span>
-      {#each steps as s (s.id)}
-        <button class="step" aria-current={step === s.id ? "step" : undefined} onclick={() => (step = s.id)}>
-          <Doodle name={s.icon} />
-          <span class="step-text">
-            <span class="hand step-label">{s.label}</span>
-            <span class="step-hint">{s.hint}</span>
-          </span>
-        </button>
-      {/each}
+      <div class="step-list" style:--count={steps.length} style:--place={place}>
+        <div class="marker" aria-hidden="true"></div>
+        {#each steps as s (s.id)}
+          <button class="step" aria-current={step === s.id ? "step" : undefined} onclick={() => go(s.id)}>
+            <Doodle name={s.icon} />
+            <span class="step-text">
+              <span class="hand step-label">{s.label}</span>
+              <span class="step-hint">{s.hint}</span>
+            </span>
+          </button>
+        {/each}
+      </div>
       <p class="tip">
         <span class="hand">tip</span>
         Pages stay vector: splitting crops, it never turns your book into pictures.
       </p>
     </Panel>
 
-    {#if step === "import"}
-      <ImportStep onnext={() => (step = "pages")} />
-    {:else if step === "pages"}
-      <PagesStep onimport={() => (step = "import")} />
-    {:else if step === "signatures"}
-      <SignaturesStep />
-    {:else}
-      <ExportStep onimport={() => (step = "import")} />
-    {/if}
+    <!-- Steps share one grid cell, so the old and new one overlap while the page turns. -->
+    <div class="stage" bind:this={stage}>
+      {#key step}
+        <div class="view" in:turnPage={() => forward} out:turnPage={() => forward}>
+          {#if step === "import"}
+            <ImportStep onnext={() => go("pages")} />
+          {:else if step === "pages"}
+            <PagesStep onimport={() => go("import")} />
+          {:else if step === "signatures"}
+            <SignaturesStep />
+          {:else}
+            <ExportStep onimport={() => go("import")} />
+          {/if}
+        </div>
+      {/key}
+    </div>
   </div>
 </div>
 
 <style>
-  .backdrop { position: fixed; inset: 0; overflow: hidden; z-index: 0; pointer-events: none; }
-  .blob { position: absolute; background: var(--blob-1); }
-  .b1 { width: 620px; height: 480px; left: -140px; top: 260px; border-radius: 58% 42% 55% 45%; }
-  .b2 { width: 540px; height: 420px; right: -120px; top: -120px; border-radius: 45% 55% 40% 60%; background: var(--blob-2); }
-  .b3 { width: 460px; height: 360px; right: 180px; bottom: -160px; border-radius: 50% 50% 38% 62%; }
-  .grain { position: absolute; inset: 0; width: 100%; height: 100%; opacity: 0.16; mix-blend-mode: multiply; }
-
   .app { position: relative; z-index: 1; padding: 22px 28px 32px; display: flex; flex-direction: column; gap: 20px; }
 
   header { display: flex; flex-wrap: wrap; align-items: center; gap: 16px; }
@@ -155,11 +161,24 @@
   .about { width: 48px; height: 48px; border-radius: 999px; border: 2px solid var(--line); background: var(--panel); display: grid; place-items: center; }
 
   .kicker { font-size: 20px; color: var(--soft); padding: 0 10px 4px; }
-  .step { display: flex; align-items: center; gap: 12px; text-align: left; padding: 10px 12px; min-height: 56px; border-radius: 16px; border: 2px solid transparent; background: transparent; }
-  .step[aria-current="step"] { background: var(--selected); border-color: var(--line); }
+  .step-list { --gap: 6px; position: relative; display: grid; grid-auto-rows: 1fr; gap: var(--gap); }
+  /* The highlight behind the current step. It slides to the next one. */
+  .marker {
+    position: absolute;
+    inset: 0 0 auto;
+    height: calc((100% - var(--gap) * (var(--count) - 1)) / var(--count));
+    transform: translateY(calc((100% + var(--gap)) * var(--place)));
+    border-radius: 16px 14px 17px 14px / 14px 17px 14px 16px;
+    border: 2px solid var(--line);
+    background: var(--selected);
+  }
+  .step { position: relative; display: flex; align-items: center; gap: 12px; text-align: left; padding: 10px 12px; min-height: 56px; border-radius: 16px; border: 2px solid transparent; background: transparent; }
   .step-text { display: flex; flex-direction: column; }
   .step-label { font-size: 22px; }
   .step-hint { font-size: 12px; color: var(--soft); }
+  @media (prefers-reduced-motion: no-preference) {
+    .marker { transition: transform 420ms cubic-bezier(0.34, 1.4, 0.5, 1); }
+  }
   .tip { margin: 10px 8px 2px; padding: 12px; border-radius: 14px; background: var(--chip); font-size: 13px; line-height: 1.45; }
   .tip .hand { display: block; font-size: 19px; }
 </style>
