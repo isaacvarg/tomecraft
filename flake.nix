@@ -45,7 +45,7 @@
 
       meta = pkgs: {
         description = "Turn RPG book PDFs into print-ready bookbinding signatures";
-        license = with pkgs.lib.licenses; [ mit asl20 ];
+        license = pkgs.lib.licenses.mit;
         platforms = systems;
       };
 
@@ -107,9 +107,6 @@
         preFixup = ''
           gappsWrapperArgs+=(
             --set-default PDFIUM_DYNAMIC_LIB_PATH "${pkgs.pdfium}/lib"
-            # Same workaround as the dev shell: avoids blank windows with
-            # WebKitGTK on some GPU/Wayland setups (notably NVIDIA).
-            --set-default WEBKIT_DISABLE_DMABUF_RENDERER 1
           )
         '';
 
@@ -169,9 +166,6 @@
 
           shellHook = ''
             export XDG_DATA_DIRS="${pkgs.gsettings-desktop-schemas}/share/gsettings-schemas/${pkgs.gsettings-desktop-schemas.name}:${pkgs.gtk3}/share/gsettings-schemas/${pkgs.gtk3.name}:$XDG_DATA_DIRS"
-            # Avoids blank windows with WebKitGTK on some GPU/Wayland setups (notably NVIDIA).
-            # Remove this line if rendering is fine without it.
-            export WEBKIT_DISABLE_DMABUF_RENDERER=1
           '';
         };
       });

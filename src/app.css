@@ -4,6 +4,12 @@
   --bg: #c3b2e2;
   --blob-1: #a991d6;
   --blob-2: #dcd0f1;
+  /* The moving background (Backdrop.svelte). Needs six-digit hex. */
+  --marble-milk: #e6dcf5;
+  --marble-lilac: #bba6e0;
+  --marble-blue: #a9b0e2;
+  --marble-pink: #dcb0d6;
+  --marble-rim: #957ccb;
   --panel: #fbf7fd;
   --ink: #2e1f3d;
   --soft: #5b4775;
@@ -27,6 +33,11 @@
   --bg: #2a1f3a;
   --blob-1: #3d2c56;
   --blob-2: #4a386a;
+  --marble-milk: #2c203d;
+  --marble-lilac: #44325f;
+  --marble-blue: #393a63;
+  --marble-pink: #5a3a5f;
+  --marble-rim: #6b538f;
   --panel: #372a4c;
   --ink: #f3ecfb;
   --soft: #cdbde6;
@@ -88,16 +99,20 @@ input[type="range"], input[type="checkbox"] { accent-color: var(--pink); }
 :focus-visible { outline: 3px solid var(--pink); outline-offset: 2px; }
 
 @media (prefers-reduced-motion: no-preference) {
-  .pill, .chip { transition: transform 120ms ease; }
-  .pill:active, .chip:active { transform: translateY(2px); }
+  button { transition: transform 110ms ease-out, background-color 180ms ease, border-color 180ms ease, box-shadow 110ms ease-out; }
+  /* Pressing pushes a button in; ClickSparks adds the wobble when it lets go. */
+  button:active:not(:disabled) { transform: translateY(2px) scale(0.97); }
+  .pill.primary:active:not(:disabled) { transform: translateY(4px) scale(0.98); box-shadow: 0 0 0 var(--shadow); }
 }
 
 /* Workspace layout: steps | canvas | settings. Each step renders its own
    canvas and settings panels. */
 .workspace { display: flex; flex-wrap: wrap; gap: 20px; align-items: flex-start; }
-.workspace > .steps { flex: 1 1 200px; max-width: 230px; padding: 16px 12px; gap: 6px; }
-.workspace > .canvas { flex: 999 1 560px; min-width: 0; }
-.workspace > .settings { flex: 1 1 270px; max-width: 320px; }
+.workspace > .steps { flex: 0 0 230px; padding: 16px 12px; gap: 6px; }
+.workspace > .stage { flex: 999 1 560px; min-width: 0; display: grid; }
+.stage > .view { grid-area: 1 / 1; min-width: 0; display: flex; flex-wrap: wrap; gap: 20px; align-items: flex-start; align-content: flex-start; }
+.view > .canvas { flex: 999 1 560px; min-width: 0; }
+.view > .settings { flex: 1 1 270px; max-width: 320px; }
 
 /* Shared bits used across steps */
 h1 { margin: 0; font-family: var(--hand); font-weight: 700; font-size: 36px; line-height: 1; }

@@ -178,7 +178,7 @@
       <button class="link" onclick={() => info && openLink(info.homepage)}>project page</button>
       <button class="link" onclick={() => info && openLink(info.releasesPage)}>all releases</button>
     {/if}
-    <span class="soft small">MIT or Apache-2.0</span>
+    <span class="soft small">MIT license</span>
     <span class="spacer"></span>
     <button class="pill" onclick={() => (open = false)}>close</button>
   </div>
@@ -199,6 +199,13 @@
   }
   dialog[open] { display: flex; flex-direction: column; gap: 16px; }
   dialog::backdrop { background: rgb(46 31 61 / 0.45); }
+  @media (prefers-reduced-motion: no-preference) {
+    dialog[open] { animation: stick 340ms cubic-bezier(0.34, 1.5, 0.5, 1); }
+    dialog[open]::backdrop { animation: dim 200ms ease-out; }
+  }
+  /* Slapped on like a sticker. */
+  @keyframes stick { from { opacity: 0; transform: translateY(24px) scale(0.92) rotate(-2deg); } }
+  @keyframes dim { from { opacity: 0; } }
   .outline {
     position: absolute;
     inset: 0;

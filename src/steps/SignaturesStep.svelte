@@ -104,7 +104,7 @@
     sheets per signature
     <div class="stepper">
       <button aria-label="Fewer sheets" onclick={() => (settings.sheets = Math.max(1, settings.sheets - 1))}>−</button>
-      <span class="hand count">{settings.sheets}</span>
+      {#key settings.sheets}<span class="hand count">{settings.sheets}</span>{/key}
       <button aria-label="More sheets" onclick={() => (settings.sheets = Math.min(12, settings.sheets + 1))}>+</button>
       <span class="soft small">= {perSig} pages each</span>
     </div>
@@ -189,4 +189,8 @@
   .stepper { display: flex; align-items: center; gap: 10px; }
   .stepper button { width: 44px; height: 44px; border-radius: 50%; border: 2px solid var(--line); background: var(--chip); font-size: 22px; font-weight: 800; }
   .count { font-size: 34px; min-width: 34px; text-align: center; }
+  @media (prefers-reduced-motion: no-preference) {
+    .count { animation: pop 260ms cubic-bezier(0.34, 1.56, 0.64, 1); }
+  }
+  @keyframes pop { from { transform: scale(0.6) rotate(-8deg); } }
 </style>
